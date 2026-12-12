@@ -62,3 +62,66 @@ test('legacy challenge URL and sanitized auth diagnostics', t => {
   assert.match(api.diagnostic(), /POST auth HTTP 400.*JSON/);
   assert.doesNotMatch(api.diagnostic(), /mock/);
 });
+
+test('challenge and auth expose only small numeric error codes, retry starts a new GET', t => {
+  const sent = network(t);
+  const api = filmix.create(filmix.transport, { get: () => null }, () => {});
+  const login = () => api.signIn('fixture', 'fixture', () => {});
+  login();
+  sent[0].reply(400, '{"error_code":0,"message":"fixture"}');
+  assert.match(api.diagnostic(), /GET request-token HTTP 400.*error_code=0/);
+  assert(!api.diagnostic().includes('fixture'));
+  login();
+  assert(sent[1].url.endsWith('/request-token'));
+  sent[1].reply(200, '{"token":"fixture"}');
+  sent[2].reply(400, '{"error_code":"fixture","message":"fixture"}');
+  assert.match(api.diagnostic(), /POST auth HTTP 400/);
+  assert(!api.diagnostic().includes('fixture'));
+});
+
+test('continuous scroll, cancellation, delayed paint, rebuild and cold cache', t => {
+  const sent = network(t);
+  t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1000});
+  let raw, scroll;
+  const storage = {get: () => raw && JSON.parse(raw), set: (_, v) => { raw = JSON.stringify(v); }};
+  const create = () => filmix.createMetadata(() => {}, storage);
+  const bounds = () => ({top: 0, bottom: 100});
+  const tile = id => ({voteId: id, voteUrl: 'https://filmix.gg/film/' + id + '.html',
+    getBoundingClientRect: bounds, querySelector() { return this.badge; }});
+  let tiles = [tile(1), tile(2)];
+  const ctx = {window: {setTimeout, clearTimeout}, loadMetadata: create(),
+    shell: {getBoundingClientRect: bounds, addEventListener: (_, fn) => { scroll = fn; }},
+    screen: {querySelectorAll: () => tiles},
+    el(tag, cls, value, parent) {
+      if (tag === 'div') return parent.badge = {};
+      return parent[cls] = {value};
+    }};
+  const src = require('node:fs').readFileSync(require.resolve('../app/app.js'), 'utf8');
+  require('node:vm').runInNewContext(src.slice(src.indexOf('var voteTimer;'), src.indexOf('function renderTiles')), ctx);
+  const move = () => { for (let i = 0; i < 4; i++) { scroll(); t.mock.timers.tick(30); } };
+  move();
+  assert.equal(sent.length, 1);
+  let cancelled = false;
+  ctx.loadMetadata(tiles[1].voteUrl, page => { cancelled = page === null; }, false, 2);
+  tiles = [tile(3)];
+  move();
+  assert(cancelled);
+  move();
+  move();
+  move();
+  assert(sent[1].url.endsWith('/3.html'));
+  sent[1].reply(200, '<span id="ratig-layer-3" itemprop="aggregateRating"><span class="rateinf ratePos">9</span><span class="rateinf rateNeg">0</span></span>');
+  assert.equal(tiles[0].badge.likes.value, '▲ 9');
+  for (let i = 0; i < 3; i++) {
+    tiles = [tile(3)];
+    move();
+    assert.equal(tiles[0].badge.dislikes.value, '▼ 0');
+  }
+  const cold = create();
+  assert.equal(cold.peek(3).votes.likes, 9);
+  assert(!cold.due(3));
+  assert.equal(sent.length, 2);
+  t.mock.timers.tick(300000);
+  assert(cold.due(3));
+  assert.equal(cold.peek(3).votes.likes, 9);
+});

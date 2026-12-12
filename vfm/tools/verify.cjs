@@ -81,6 +81,9 @@ assert.deepEqual(packagedMetadata, app);
 const entryPoint = contents.get(prefix + packagedMetadata.main).toString();
 assert(modes.get(prefix + packagedMetadata.main) & 0o004);
 assert.equal(entryPoint, renderEntry());
+const label = /id="build-label" hidden>([0-9.]+) · [a-f0-9]{10}</.exec(entryPoint);
+assert.equal(label && label[1], app.version);
+assert(entryPoint.includes('Vlas Filmix · ' + app.version));
 assert.doesNotMatch(entryPoint, /<script\b[^>]*\bsrc\s*=|<link\b[^>]*\bstylesheet\b/i);
 for (const name of ['vfm-bootstrap', 'vfm-runtime']) {
   const script = new RegExp(`<script id="${name}">([\\s\\S]*?)<\\/script>`).exec(entryPoint);

@@ -9,7 +9,7 @@
   var storage;
   try { storage = core.makeStorage(window.localStorage); } catch (error) { storage = core.makeStorage(null); }
   var api = filmix.create(filmix.transport, storage, log);
-  var loadMetadata = filmix.createMetadata(log);
+  var loadMetadata = filmix.createMetadata(log, storage);
   var view = { name: 'catalog', page: 1, category: '', genre: '', query: '' };
   var stack = [];
   var activePlayer = null;
@@ -158,6 +158,8 @@
   }
 
   function render(key) {
+    document.getElementById('build-label').hidden = view.name !== 'catalog';
+    scheduleVotes();
     screen.textContent = '';
     shell.className = view.name === 'player' ? 'player' : '';
     renderChrome();
@@ -350,9 +352,13 @@
   }
 
   var voteTimer;
+  var voteScan = null;
   function scheduleVotes() {
-    window.clearTimeout(voteTimer);
-    voteTimer = window.setTimeout(loadVisibleVotes, 120);
+    if (voteScan !== null) { return; }
+    voteScan = window.setTimeout(function () {
+      voteScan = null;
+      loadVisibleVotes();
+    }, 120);
   }
   shell.addEventListener('scroll', scheduleVotes);
   function paintVotes(tile) {
@@ -376,7 +382,10 @@
     visible.forEach(function (tile) {
       paintVotes(tile);
       if (loadMetadata.due(tile.voteId)) {
-        loadMetadata(tile.voteUrl, scheduleVotes, false, tile.voteId);
+        loadMetadata(tile.voteUrl, function (page) {
+          if (page) { paintVotes(tile); }
+          scheduleVotes();
+        }, false, tile.voteId);
       }
     });
   }
@@ -641,7 +650,8 @@
       if ((event.keyCode || event.which) === 13 && event.repeat) { event.preventDefault(); }
     });
     var validation = notice(form, '', true);
-    if (current.failed && current.notice) { validation.textContent = current.notice; }
+    if (current.failed && current.notice) { validation.textContent = current.notice;
+      if (api.diagnostic()) { el('div', 'meta', api.diagnostic(), form); } }
     else { validation.setAttribute('hidden', 'hidden'); }
     form.addEventListener('submit', function (event) { event.preventDefault(); });
     [login, password].forEach(function (input) {

@@ -44,7 +44,7 @@
         if (error.status === 400 && spec.path.indexOf('/refresh?') === 0 && rejectsSession(body)) {
           error = failure('signin', 400);
         }
-        if (spec.path === '/auth') { error.format = responseFormat(body); }
+        if (spec.path === '/auth' || spec.path === '/request-token') { error.format = responseFormat(body); }
         callback(error);
         return;
       }
@@ -61,7 +61,9 @@
     if (body.length > 16384) { return 'большой ответ'; }
     try {
       var parsed = JSON.parse(body);
-      return parsed && typeof parsed.error_code === 'number' ? 'JSON с кодом ошибки' : 'JSON';
+      var code = parsed && parsed.error_code;
+      return typeof code === 'number' && code >= 0 && code <= 9999 && Math.floor(code) === code ?
+        'JSON · error_code=' + code : 'JSON';
     } catch (ignore) { return 'не JSON'; }
   }
 
@@ -102,7 +104,7 @@
           var auth = spec.path === '/auth';
           var valid = data && hasSecret(auth ? data.accessToken : data.token);
           diagnostic += (auth ? ' → POST auth ' : 'GET request-token ') + networkResult(error, status) +
-            (error ? (error.format ? ' · ' + error.format : '') : valid ? ' · OK' : ' · нет обязательного поля');
+            (error ? (error.format ? ' · ' + error.format : '') : valid ? ' · OK' : ' · нет обязательного поля · ' + responseFormat(JSON.stringify(data)));
         }
         log(label, networkResult(error, status) + ' · ' + (Date.now() - started) + ' мс');
         done(error, data);
@@ -241,7 +243,7 @@
     return counts ? { likes: Number(counts[1]), dislikes: Number(counts[2]) } : null;
   }
 
-  function createMetadata(log) {
+  function createMetadata(log, storage) {
     var cache = {};
     var keys = [];
     var pending = {};
@@ -249,6 +251,22 @@
     var active = 0;
     var timer = null;
     var nextStart = 0;
+    // Keep only public counts. A restored pair must not suppress a detail synopsis request.
+    var pairs = [];
+    var saved = storage && storage.get('votes', []);
+    if (Array.isArray(saved)) {
+      saved.slice(-144).forEach(function (row) {
+        if (Array.isArray(row) && row.length === 4 && core.integer(row[0]) === row[0] && row[0] &&
+            core.integer(row[1]) === row[1] && core.integer(row[2]) === row[2] &&
+            typeof row[3] === 'number' && row[3] <= Date.now() + 300000) { pairs.push(row); }
+      });
+    }
+    function pair(id) {
+      for (var i = pairs.length - 1; i >= 0; i -= 1) {
+        if (pairs[i][0] === id) { return pairs[i]; }
+      }
+      return null;
+    }
 
     function run() {
       if (active >= 2 || timer !== null || !queue.length) { return; }
@@ -266,7 +284,7 @@
         if (error && error.status === 429) { nextStart = Date.now() + 45000; }
         var page = null;
         var id = job.id;
-        var old = cache[id] && cache[id].page;
+        var old = load.peek(id);
         var valid = !error && body && body.length <= 1200000;
         var counts = valid && votes(body);
         var description = valid && synopsisText(body);
@@ -276,6 +294,12 @@
         }
         if (!cache[id]) { keys.push(id); }
         cache[id] = { page: page, until: Date.now() + (counts ? 300000 : 60000) };
+        if (counts && core.integer(id)) {
+          pairs = pairs.filter(function (row) { return row[0] !== id; });
+          pairs.push([id, counts.likes, counts.dislikes, cache[id].until]);
+          if (pairs.length > 144) { pairs.shift(); }
+          if (storage) { storage.set('votes', pairs); }
+        }
         if (keys.length > 144) { delete cache[keys.shift()]; }
         active -= 1;
         delete pending[id];
@@ -295,8 +319,9 @@
           queue.splice(queue.indexOf(existing), 1);
           queue.unshift(existing);
         }
+        if (existing.listeners.indexOf(done) >= 0) { return; }
         if (existing.listeners.length < 12) { existing.listeners.push(done); }
-        else { done(null); }
+        else { done(load.peek(id) || null); }
         return;
       }
       if (queue.length >= (priority ? 8 : 4)) { done(null); return; }
@@ -305,15 +330,25 @@
       if (priority) { queue.unshift(job); } else { queue.push(job); }
       run();
     }
-    load.peek = function (id) { return cache[id] && cache[id].page; };
+    load.peek = function (id) {
+      if (cache[id]) { return cache[id].page; }
+      var row = pair(id);
+      return row && { votes: { likes: row[1], dislikes: row[2] } };
+    };
     load.due = function (id) {
-      return !pending[id] && (!cache[id] || cache[id].until <= Date.now()) && queue.length < 4;
+      var until = cache[id] ? cache[id].until : (pair(id) || [])[3];
+      return !pending[id] && (!until || until <= Date.now()) && queue.length < 4;
     };
     load.visible = function (ids) {
+      var removed = [];
       queue = queue.filter(function (job) {
         if (job.priority || ids.indexOf(job.id) >= 0) { return true; }
+        removed.push(job);
         delete pending[job.id];
         return false;
+      });
+      removed.forEach(function (job) {
+        job.listeners.forEach(function (done) { done(load.peek(job.id) || null); });
       });
     };
     return load;

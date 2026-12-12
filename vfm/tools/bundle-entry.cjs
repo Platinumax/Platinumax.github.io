@@ -9,7 +9,12 @@ function renderEntry() {
   const css = readText('style.css');
   const js = ['core.js', 'filmix.js', 'app.js'].map(readText).join('\n;\n');
   if (/<\/script/i.test(js) || /<\/style/i.test(css)) throw new Error('A bundled source contains an HTML closing tag');
+  const version = JSON.parse(readText('appinfo.json')).version;
+  const hash = require('node:crypto').createHash('sha256');
+  for (const file of ['index.html', ...packageAssets]) hash.update(readFileSync(path.join(source, file)));
+  const build = hash.update(css).update(js).digest('hex').slice(0, 10);
   const replacements = {
+    VFM_BUILD_LABEL: version + ' · ' + build,
     '/* VFM_BUNDLED_CSS */': css,
     '/* VFM_BUNDLED_JS */': `\nwindow.VFMStart.start(function () {\n${js}\n});\n`,
     VFM_BUNDLED_ICON: `data:image/png;base64,${readFileSync(path.join(source, 'assets/icon.png')).toString('base64')}`,
