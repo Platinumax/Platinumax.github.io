@@ -35,6 +35,29 @@ function fixture() {
   return { local, adapter, status, history, get saved() { return structuredClone(saved); } };
 }
 
+test('idle polls leave CLI and status untouched', async () => {
+  const f = fixture();
+  const agent = dispatcher(f.adapter, f.saved);
+  for (let i = 0; i < 3; i++) {
+    assert.equal(await agent.tick(), 'WAITING');
+    f.local.now += 300000;
+  }
+  assert.deepEqual(f.history, []);
+});
+
+test('worker stages and failed tests survive a blocked outcome without publication', async () => {
+  const f = fixture();
+  f.status.task = trigger('VFM-MONITOR');
+  f.adapter.launch = async (item, publish, finish) => {
+    publish('analysis');
+    finish('npm test exit 1');
+    return 'BLOCKED';
+  };
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'BLOCKED');
+  assert.match(f.history.find(row => row.phase === 'BLOCKED').details, /npm test exit 1/);
+  assert(!f.history.some(row => row.event === 'push_or_confirm'));
+});
+
 test('new RUN, repeated ID, and QA receipt wait for real publication evidence', async () => {
   const f = fixture();
   f.status.task = trigger('VFM-NEW');
@@ -51,8 +74,24 @@ test('new RUN, repeated ID, and QA receipt wait for real publication evidence', 
   assert.deepEqual(f.history.filter(entry => entry.event === 'launch'), [{ event: 'launch', id: 'VFM-NEW' }]);
   assert.deepEqual(f.history.filter(entry => entry.event === 'qa_observed'), [{ event: 'qa_observed', id: 'VFM-QA-NEW' }]);
   assert.deepEqual(f.history.filter(entry => entry.phase).map(entry => entry.phase), ['IN_PROGRESS', 'READY_FOR_QA', 'WAITING']);
+  assert.equal(f.history.filter(entry => entry.event === 'checking_pages').length, 1);
   assert.match(f.status.status, /VFM-NEW/);
   assert.equal(f.history.find(entry => entry.event === 'workspace').sha, sha);
+});
+
+test('typed infrastructure block remains queued without attempting a release', async () => {
+  const f = fixture();
+  f.status.task = trigger('VFM-INFRA') + trigger('VFM-NEXT');
+  f.local.answer = { outcome: 'BLOCKED', reason: 'INFRASTRUCTURE_HANDOFF' };
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'BLOCKED');
+  assert.match(f.saved.active.blockage.details, /публикации инфраструктуры/);
+  assert.equal(f.saved.active.item.id, 'VFM-INFRA');
+  assert.deepEqual(f.saved.queue.map(entry => entry.id), ['VFM-NEXT']);
+  assert(!f.history.some(entry => entry.event === 'push_or_confirm'));
+  f.status.status = '<!-- handled: VFM-INFRA -->';
+  f.local.answer = 'READY';
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'PUBLISHING');
+  assert.deepEqual(f.history.filter(entry => entry.event === 'launch').map(entry => entry.id), ['VFM-INFRA', 'VFM-NEXT']);
 });
 
 test('STOP persists across restart and leaves queued work untouched', async () => {

@@ -31,7 +31,7 @@ $settings = [ordered]@{
     dependencies = $Dependencies
 }
 $null = New-Item -ItemType Directory -Path $toolsDir -Force
-foreach ($file in 'run-dispatcher.ps1','dispatch-vfm.cjs','dispatch-release.cjs','check-coordination.cjs') {
+foreach ($file in 'run-dispatcher.ps1','dispatch-vfm.cjs','dispatch-monitor.cjs','dispatch-release.cjs','check-coordination.cjs') {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination (Join-Path $toolsDir $file)
 }
 $utf8 = [Text.UTF8Encoding]::new($false)
