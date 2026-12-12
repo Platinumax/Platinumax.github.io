@@ -35,3 +35,12 @@
 - AUTH-07: в главном меню после входа показывать имя или логин и фактический статус подписки, без входа — Войти.
 - AUTH-08: по нажатию аккаунта открывать личный кабинет; управление подпиской только при подтвержденной поддержке API, иначе явно обозначить ограничение. Не инициировать оплату автоматически.
 - Это промежуточный QA, не отдельная команда RUN; текущую сборку не менять до отдельного задания.
+## VFM-QA-20261212-011-012
+Pending, not passed. Verify actual API vs mocks vs LG separately.
+- AUTH: fresh challenge, correct login, refresh, restart, logout/relogin, one controlled wrong-password test, profile/subscription, no secret leakage, transient 500 handling; web cookie CORS compatibility and guest cookie deletion.
+- CAT: compare original signed rating, likes/dislikes and all metadata with HTML; 1 batch per page, no N+1; 429 Retry-After/backoff; TTL 5min, stale values on scroll, bounded cache.
+- SORT: rating asc/desc, page 2/3 retains sort, no duplicates; date/year/views/comments/alphabet contract discovery.
+- FILTER: category, country, genre, year, quality, translation, dependent choices, language, exclude premieres, reset; verify combined filter and pagination, no guessed IDs.
+- NET: UTF-8/windows-1251, Chrome38, CORS, timeouts, verified domain configuration change, invalid domain rejection, no credentials across origins.
+- PLAYER: existing authorized playback, permitted qualities/translations, seek/resume; guest vs account, PRO+ only with eligible account; notifications/profile schema as applicable.
+- LG: remote focus, vertical scroll, Back, history posters, search, login form, version/build ID. Report evidence and blockers, no fabricated pass.
