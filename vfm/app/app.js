@@ -51,6 +51,7 @@
     if (error.code === 'busy') { return 'Запрос входа уже выполняется.'; }
     if (error.code === 'service') { return 'Служба входа VFM недоступна. Проверьте установку IPK или выберите вход через ТВ API.'; }
     if (error.code === 'storage') { return 'Не удалось удалить сохранённый сеанс с телевизора.'; }
+    if (error.code === 'locked') { return 'Filmix сообщил, что это видео заблокировано.'; }
     if (error.code === 'signin' || error.status === 401 || error.status === 403) { return 'Filmix отклонил вход или доступ. Проверьте данные и подписку либо войдите снова.'; }
     if (error.status === 429) { return 'Filmix ограничил частоту запросов. Повторите позже.'; }
     if (error.code === 'response') { return 'Filmix вернул ответ в неожиданном формате.'; }
@@ -438,7 +439,7 @@
     api.videos(current.item.id, function (error, tracks) {
       current.waiting = false; current.error = error; current.tracks = tracks;
       if (view === current) { render(focusKey()); }
-    });
+    }, current.item);
   }
 
   function unique(values) {
@@ -621,19 +622,17 @@
         var profile = api.profile();
         el('p', 'caption', 'Вы вошли. ' + profile.name + ' · ' + profile.subscription, screen);
         if (profile.website) {
-          notice(screen, 'Вход на Filmix.gg подтверждён. Встроенный плеер продолжает использовать источники ТВ API.');
-        } else {
-          notice(screen, 'Управление подпиской в VFM недоступно. Используйте сайт Filmix.');
-          if (api.supportsSite) {
-            button(screen, 'link-website', 'Войти через Filmix.gg', function () {
-              current.websiteForm = true; current.mobileLogin = false; current.notice = ''; current.failed = false;
-              render('login');
-            });
-          }
-        }
+          notice(screen, 'Вход на Filmix.gg подтверждён. VFM запрашивает доступное качество у сайта.');
+        } else { notice(screen, 'Управление подпиской в VFM недоступно. Используйте сайт Filmix.'); }
         if (!api.remembered()) { notice(screen, 'Сеанс действует до закрытия VFM. Сохранить его для следующего запуска не удалось.'); }
       } else if (state === 'restoring') { notice(screen, 'Проверяем сохранённый сеанс Filmix…'); }
       else { button(screen, 'recover-session', 'Восстановить сеанс', restoreSession, 'button primary'); }
+      if (api.supportsSite && !api.profile().website && state !== 'restoring') {
+        button(screen, 'link-website', 'Войти через Filmix.gg', function () {
+          current.websiteForm = true; current.mobileLogin = false; current.notice = ''; current.failed = false;
+          render('login');
+        });
+      }
       button(screen, 'sign-out', 'Выйти из аккаунта', function () {
         function finishLogout(error) {
           current.notice = error ? message(error) : ''; current.failed = !!error; restoreError = null;

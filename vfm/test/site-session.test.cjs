@@ -63,3 +63,26 @@ test('HTTP 200 without AUTHORIZED cannot create or replace a session', async () 
   const result = await new Promise(resolve => session.signIn({ login: 'test-user', password: 'wrong' }, resolve));
   assert.deepEqual(result, { ok: false, active: false, remembered: true, code: 'signin', status: 200 });
 });
+
+test('a restarted webOS service revalidates its saved session before requesting a movie', async () => {
+  const existing = cookieJar();
+  updateCookies(existing, authCookies);
+  const store = { read: () => existing };
+  const route = '/film/triller/179344-example.html';
+  const routes = [];
+  const api = createSession((jar, path, fields, reply, referer) => {
+    assert(authenticated(jar));
+    routes.push(path.split('?')[0]);
+    if (path === '/api/notifications/get') { reply(null, 200, '{"type":"success"}'); return; }
+    if (path === route) {
+      reply(null, 200, 'var user_data = {is_user_pro: 0, is_user_pro_plus: 0, is_user_loyal: 0};');
+      return;
+    }
+    assert.equal(referer, route);
+    assert.equal(fields.post_id, '179344');
+    reply(null, 200, '{"type":"success","message":{"translations":{"lv":true}}}');
+  }, store);
+  const reply = await new Promise(resolve => api.videos({ id: 179344, page: 'https://filmix.gg' + route }, resolve));
+  assert.equal(reply.code, 'locked');
+  assert.deepEqual(routes, ['/api/notifications/get', route, '/api/movies/player-data']);
+});

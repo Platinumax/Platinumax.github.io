@@ -255,7 +255,9 @@
             }
             if (error) { done(error); return; }
             if (!raw || typeof raw !== 'object') { done(failure('response')); return; }
-            done(null, core.tracks(raw));
+          var plan = signedIn && storedPlan(session);
+          var limit = !signedIn ? 480 : plan === 'plus' ? 2160 : plan === 'pro' ? 1080 : 720;
+          done(null, core.tracks(raw, limit));
           });
         }
         if (session && !access) {

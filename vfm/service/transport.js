@@ -4,7 +4,7 @@ var https = require('https');
 var querystring = require('querystring');
 var zlib = require('zlib');
 var origin = 'https://filmix.gg';
-var cookieNames = ['FILMIXNET', 'minotaurs', 'x-a-key', 'dle_user_id', 'dle_password', 'dle_hash', 'remember_me'];
+var cookieNames = ['FILMIXNET', 'minotaurs', 'x-a-key', 'alora', 'ishimura', 'dle_user_id', 'dle_password', 'dle_hash', 'remember_me'];
 
 function validCookie(cookie) {
   return cookie && typeof cookie.value === 'string' && cookie.value.length > 0 && cookie.value.length <= 2048 &&
@@ -47,7 +47,7 @@ function authenticated(jar) {
   return !!(validCookie(jar.dle_user_id) && validCookie(jar.dle_password) && validCookie(jar.dle_hash));
 }
 
-function request(jar, route, fields, done) {
+function request(jar, route, fields, done, page) {
   var body = fields ? querystring.stringify(fields) : null;
   var headers = {
     Accept: 'application/json, text/html, */*',
@@ -55,7 +55,7 @@ function request(jar, route, fields, done) {
     'User-Agent': 'Mozilla/5.0 (Linux; Web0S) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/38.0.2125.122 Safari/537.36',
     'X-Requested-With': 'XMLHttpRequest',
     Origin: origin,
-    Referer: origin + '/',
+    Referer: origin + (page || '/'),
     'Accept-Encoding': 'gzip, deflate'
   };
   var cookies = cookieNames.filter(function (name) { return validCookie(jar[name]); }).map(function (name) { return name + '=' + jar[name].value; });
@@ -66,11 +66,11 @@ function request(jar, route, fields, done) {
   }
   var complete = false;
   var timer;
-  function finish(error, status, content) {
+  function finish(error, status, content, location) {
     if (complete) { return; }
     complete = true;
     clearTimeout(timer);
-    done(error, status, content);
+    done(error, status, content, location);
   }
   var req = https.request({ hostname: 'filmix.gg', path: route, method: body === null ? 'GET' : 'POST', headers: headers }, function (res) {
     updateCookies(jar, res.headers['set-cookie']);
@@ -86,7 +86,7 @@ function request(jar, route, fields, done) {
       if (length > 4000000) { finish(new Error('body_limit')); req.abort(); return; }
       chunks.push(chunk);
     });
-    input.on('end', function () { finish(null, res.statusCode, Buffer.concat(chunks).toString('utf8')); });
+    input.on('end', function () { finish(null, res.statusCode, Buffer.concat(chunks).toString('utf8'), res.headers.location); });
   });
   req.on('error', function (error) { finish(error); });
   timer = setTimeout(function () { finish(new Error('timeout')); req.abort(); }, 11000);

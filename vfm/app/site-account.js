@@ -7,6 +7,7 @@
     var siteRemembered = false;
     var siteDiagnostic = '';
     var checked = false;
+    var statusListeners = null;
 
     function call(method, data, done) {
       var bridge;
@@ -24,10 +25,13 @@
         var status = result && result.status;
         siteDiagnostic = method === 'signIn' ? 'Filmix.gg · ' + (status ? 'HTTP ' + status + ' · ' : '') +
           (error ? 'вход не выполнен' : 'сеанс проверен') : siteDiagnostic;
-        if (method !== 'status' || error || siteRemembered) {
+        if (method === 'videos') {
+          var phase = result && result.phase === 'card' ? ' · карточка' : result && result.phase === 'player' ? ' · плеер' : '';
+          log('Источники Filmix.gg', error ? 'Код: ' + error.code + (status ? ' · HTTP ' + status : '') + phase : 'Получены от сайта');
+        } else if (method !== 'status' || error || siteRemembered) {
           log('Сеанс Filmix.gg', error ? 'Код: ' + error.code : method === 'logout' ? 'Завершён на телевизоре' : 'Подтверждён сервером');
         }
-        done(error);
+        done(error, result);
       }
       try {
         bridge = new window.PalmServiceBridge();
@@ -35,11 +39,21 @@
           var result;
           try { result = JSON.parse(raw); } catch (ignore) { finish({ code: 'service' }); return; }
           if (!result || result.returnValue !== true) { finish({ code: 'service' }); return; }
-          var code = /^(busy|credentials|http|network|response|signin|storage|timeout)$/.test(result.code) ? result.code : 'response';
+          var code = /^(busy|credentials|http|locked|network|playlist|response|signin|storage|timeout)$/.test(result.code) ? result.code : 'response';
           finish(result.ok === true ? null : { code: code, status: result.status || 0 }, result);
         };
         bridge.call('luna://io.github.platinumax.vfm.session/' + method, JSON.stringify(data));
       } catch (ignore) { finish({ code: 'service' }); }
+    }
+
+    function checkStatus(done) {
+      if (statusListeners) { statusListeners.push(done); return; }
+      statusListeners = [done];
+      call('status', {}, function (error) {
+        var listeners = statusListeners;
+        statusListeners = null;
+        listeners.forEach(function (listener) { listener(error); });
+      });
     }
 
     return {
@@ -53,7 +67,7 @@
       refresh: function (done) {
         if (checked && siteState === 'guest') { mobile.refresh(done); return; }
         checked = true;
-        call('status', {}, function (error) {
+        checkStatus(function (error) {
           if (!error && siteState === 'guest' && mobile.account() === 'saved') { mobile.refresh(done); return; }
           done(error);
         });
@@ -61,12 +75,14 @@
       initializeSite: function (done) {
         if (checked) { done(null); return; }
         checked = true;
-        call('status', {}, done);
+        checkStatus(done);
       },
       signIn: function (login, password, done, useMobile) {
         siteDiagnostic = '';
         if (useMobile) { mobile.signIn(login, password, done); return; }
-        call('signIn', { login: login, password: password }, done);
+        function start() { call('signIn', { login: login, password: password }, done); }
+        if (statusListeners) { statusListeners.push(start); }
+        else { start(); }
       },
       logout: function (done) {
         if (siteState !== 'guest') { call('logout', {}, done); return; }
@@ -74,7 +90,13 @@
         done(null);
       },
       catalog: mobile.catalog,
-      videos: mobile.videos
+      videos: function (id, done, card) {
+        if (siteState !== 'active' || !card || !card.page) { mobile.videos(id, done); return; }
+        call('videos', { id: id, page: card.page }, function (error, result) {
+          if (error && error.code === 'playlist') { mobile.videos(id, done); return; }
+          done(error, result && result.tracks);
+        });
+      }
     };
   }
 

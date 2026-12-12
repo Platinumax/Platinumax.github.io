@@ -63,24 +63,26 @@
 
   function flag(value) { return value === true || value === 1 || value === '1' || value === 'true'; }
 
-  function mediaOptions(files) {
+  function mediaOptions(files, limit) {
+    limit = limit || 0;
     var options = [];
     list(files).slice(0, 32).forEach(function (file) {
-      if (!file || flag(file.proPlus)) { return; }
+      if (!file || (limit !== 2160 && flag(file.proPlus))) { return; }
       var link = safeUrl(file.url);
       var quality = integer(file.quality);
-      if (link && /\.(mp4|m3u8)(?:[?#]|$)/i.test(link) && !options.some(function (item) { return item.quality === quality; })) {
+      if ((!limit || quality <= limit) && link && /\.(mp4|m3u8)(?:[?#]|$)/i.test(link) &&
+          !options.some(function (item) { return item.quality === quality; })) {
         options.push({ quality: quality, url: link });
       }
     });
     return options.sort(function (a, b) { return b.quality - a.quality; });
   }
 
-  function tracks(player) {
+  function tracks(player, limit) {
     var result = [];
     function add(season, episode, voice, info) {
       if (!info) { return; }
-      var options = mediaOptions(info.files);
+      var options = mediaOptions(info.files, limit);
       if (options.length && result.length < 3000) {
         result.push({ season: season, episode: episode, title: string(info.title, 140),
           voice: string(voice, 80) || 'Основная', sources: options });

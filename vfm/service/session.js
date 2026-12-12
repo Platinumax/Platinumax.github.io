@@ -1,6 +1,7 @@
 'use strict';
 
 var transport = require('./transport');
+var player = require('./player');
 
 function create(send, store) {
   var jar = transport.cookieJar(store.read());
@@ -67,6 +68,78 @@ function create(send, store) {
 
   return {
     signIn: signIn,
+    videos: function (data, respond) {
+      if (busy) { respond(report(false, 'busy')); return; }
+      if (!transport.authenticated(jar)) { respond(report(false, 'signin')); return; }
+      var route = player.routeFor(data);
+      if (!route) { respond(report(false, 'playlist')); return; }
+      busy = true;
+      function done(code, status, tracks, phase) {
+        busy = false;
+        var result = report(!code, code, status);
+        if (tracks) { result.tracks = tracks; }
+        if (phase) { result.phase = phase; }
+        respond(result);
+      }
+      function loadPage(path, remaining) {
+        send(jar, path, null, function (error, status, body, redirect) {
+          if (!error && status >= 300 && status < 400 && remaining && typeof redirect === 'string') {
+            var next = player.routeFor({ id: data.id, page: /^\/[^/]/.test(redirect) ? 'https://filmix.gg' + redirect : redirect });
+            if (next && next !== path) { loadPage(next, remaining - 1); return; }
+          }
+          if (error || status !== 200) { done(error ? 'network' : 'http', status, null, 'card'); return; }
+          loadVideos(path, body);
+        });
+      }
+      function loadVideos(path, body) {
+        var cap = player.maxQuality(body);
+        if (!cap) { done('response', 200, null, 'card'); return; }
+        var fields = { post_id: String(data.id), showfull: 'true' };
+        send(jar, '/api/movies/player-data?t=' + Date.now(), fields, function (playerError, playerStatus, playerBody) {
+          if (playerError || playerStatus !== 200) { done(playerError ? 'network' : 'http', playerStatus, null, 'player'); return; }
+          if (!transport.authenticated(jar)) { remove(); done('signin', playerStatus); return; }
+          var data;
+          try { data = JSON.parse(playerBody); }
+          catch (ignore) { done('response', playerStatus, null, 'player'); return; }
+          var result = player.movieTracks(data, cap);
+          var manifests = result.code === 'playlist' ? player.seriesManifests(data) : [];
+          if (manifests.length) { loadEpisodes(manifests, path, cap); }
+          else { done(result.code, playerStatus, result.tracks, 'player'); }
+        }, path);
+      }
+      function loadEpisodes(manifests, path, cap) {
+        var next = 0;
+        var pending = 0;
+        var tracks = [];
+        function start() {
+          if (next === manifests.length) {
+            if (!pending) { done(tracks.length ? '' : 'playlist', 200, tracks, 'player'); }
+            return;
+          }
+          var manifest = manifests[next++];
+          pending += 1;
+          send(jar, manifest.route, null, function (error, status, body) {
+            pending -= 1;
+            if (!error && status === 200 && tracks.length < 3000) {
+              tracks = tracks.concat(player.episodeTracks(body, manifest.voice, cap)).slice(0, 3000);
+            }
+            start();
+          }, path);
+        }
+        start();
+        if (next < manifests.length) { start(); }
+      }
+      if (active) { loadPage(route, 2); return; }
+      check(jar, function (code, status) {
+        if (code) {
+          if (code === 'signin') { remove(); }
+          done(code, status);
+        } else {
+          active = true;
+          loadPage(route, 2);
+        }
+      });
+    },
     status: function (data, respond) {
       if (busy) { respond(report(false, 'busy')); return; }
       if (!transport.authenticated(jar)) {
