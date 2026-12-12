@@ -3,14 +3,16 @@ const { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } = require(
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { pathToFileURL } = require('node:url');
+const { stageApp } = require('../tools/bundle-entry.cjs');
 
 const endpoint = process.env.VFM_CHROMIUM38_ENDPOINT;
 const scratch = process.env.VFM_LEGACY_SCRATCH;
 assert(endpoint && /^http:\/\/127\.0\.0\.1:\d+$/.test(endpoint), 'Set VFM_CHROMIUM38_ENDPOINT to a loopback DevTools endpoint');
 assert(scratch, 'Set VFM_LEGACY_SCRATCH to an existing test workspace');
-const source = path.resolve(process.env.VFM_LEGACY_APP || path.join(__dirname, '../app'));
 mkdirSync(scratch, { recursive: true });
 const fixtures = mkdtempSync(path.join(scratch, 'vfm38-'));
+const source = path.resolve(process.env.VFM_LEGACY_APP || path.join(fixtures, 'bundled'));
+if (!process.env.VFM_LEGACY_APP) stageApp(source);
 
 async function localJson(resource) {
   const response = await fetch(`${endpoint}/${resource}`, { signal: AbortSignal.timeout(5000) });
@@ -20,10 +22,10 @@ async function localJson(resource) {
 
 function fixture(name, options = {}) {
   const dest = path.join(fixtures, name);
-  cpSync(source, dest, { recursive: true, filter: file => !options.omit || path.basename(file) !== options.omit });
+  mkdirSync(dest);
   const index = path.join(dest, 'index.html');
-  if (options.change) writeFileSync(index, options.change(readFileSync(index, 'utf8')));
-  if (options.script) writeFileSync(path.join(dest, 'app.js'), options.script);
+  const text = readFileSync(path.join(source, 'index.html'), 'utf8');
+  writeFileSync(index, options.change ? options.change(text) : text);
   return dest;
 }
 
@@ -100,15 +102,18 @@ async function main() {
       console.log(`PASS reproduced 0.1.0 blank screen · app.js:${parseError.line} · ${parseError.text}`);
     }
 
-    await open(source);
+    await open(fixture('only-html'));
     await until('document.querySelector("[data-key=nav-diagnostics]").offsetHeight > 0 && document.getElementById("boot-screen").hasAttribute("hidden")');
     await until('window.VFMStart.events().some(function (entry) { return /Каталог.*Запрос отправляется/.test(entry.text); })');
     await evaluate('document.querySelector("[data-key=nav-diagnostics]").click()');
     await until('/Запрос недоступен|Тайм-аут/.test(document.getElementById("diagnostic-events").textContent)');
     assert(await evaluate('document.getElementById("diagnostic-events").textContent.indexOf("Первый экран отрисован") >= 0'));
+    assert(await evaluate('document.querySelector("script[src],link[rel=stylesheet]") === null && document.getElementById("boot-logo").naturalWidth > 0'));
+    assert(await evaluate('/location\.href: file:/.test(document.querySelector("#screen .launch-environment").textContent)'));
+    assert(await evaluate('/document\.baseURI: file:/.test(document.querySelector("#screen .launch-environment").textContent)'));
     assert.equal(await evaluate('getComputedStyle(document.getElementById("topbar")).display'), 'flex');
     assert(await evaluate('document.querySelector("[data-key=nav-diagnostics]").getBoundingClientRect().right > 0'));
-    console.log('PASS packaged file origin, local stylesheet and navigation with real XMLHttpRequest blocked by network isolation');
+    console.log('PASS only the packaged index.html on disk, inline PNG, CSS, path diagnostics and navigation with real XMLHttpRequest offline');
     console.log(await evaluate('JSON.stringify({Promise:typeof Promise,fetch:typeof fetch,CSSVariables:CSS.supports("color","var(--accent)"),XHR:typeof XMLHttpRequest,DOM:typeof document.querySelector,Flex:getComputedStyle(document.getElementById("topbar")).display,MP4:document.createElement("video").canPlayType("video/mp4")})'));
 
     const mock = `<script>
@@ -145,20 +150,21 @@ async function main() {
     assert(await evaluate('document.getElementById("boot-screen").offsetHeight > 0 && document.getElementById("shell").offsetHeight === 0'));
     console.log('PASS static logo and startup screen without any bootstrap script');
 
-    await open(fixture('missing-core', { omit: 'core.js' }));
-    await until('document.getElementById("boot-status").textContent.indexOf("Не загружен core.js") >= 0');
+    await open(fixture('missing-runtime', { change: html => html.replace(/<script id="vfm-runtime">[\s\S]*?<\/script>/, '') }));
+    await until('document.getElementById("boot-status").textContent.indexOf("Интерфейс не запущен") >= 0');
     assert(await evaluate('document.getElementById("boot-screen").offsetHeight > 0'));
-    console.log('PASS missing local script leaves a visible diagnostic');
+    console.log('PASS missing bundled runtime leaves a visible diagnostic');
 
-    await open(fixture('broken-init', { script: 'throw new TypeError("will-not-be-logged");' }));
-    await until('/JavaScript · (TypeError|Ошибка выполнения) · app\\.js/.test(document.getElementById("boot-events").textContent)');
+    await open(fixture('broken-init', { change: html => html.replace(/<script id="vfm-runtime">[\s\S]*?<\/script>/,
+      '<script id="vfm-runtime">window.VFMStart.start(function () { throw new TypeError("will-not-be-logged"); });</script>') }));
+    await until('/JavaScript · TypeError · index\\.html/.test(document.getElementById("boot-events").textContent)');
     assert(!await evaluate('document.getElementById("boot-events").textContent.indexOf("will-not-be-logged") >= 0'));
     console.log('PASS startup exception remains visible and redacts the exception payload');
 
-    await open(fixture('missing-css', { omit: 'style.css' }));
-    await until('document.querySelector("[data-key=nav-diagnostics]").offsetHeight > 0 && document.getElementById("boot-events").textContent.indexOf("style.css · ошибка загрузки") >= 0');
+    await open(fixture('missing-css', { change: html => html.replace(/<style id="vfm-style">[\s\S]*?<\/style>/, '') }));
+    await until('document.querySelector("[data-key=nav-diagnostics]").offsetHeight > 0 && document.getElementById("boot-events").textContent.indexOf("Встроенные стили не применились") >= 0');
     assert(await evaluate('document.getElementById("boot-screen").offsetHeight > 0'));
-    console.log('PASS missing stylesheet leaves static diagnostics and usable navigation');
+    console.log('PASS missing bundled styles leave static diagnostics and usable navigation');
   } finally { cdp.close(); }
 }
 

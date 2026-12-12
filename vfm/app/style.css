@@ -1,4 +1,5 @@
 * { box-sizing: border-box; }
+#vfm-style-probe { display: none; }
 html { min-height: 100%; background: #10121b; color: #f7f3eb; }
 body { margin: 0; font: 18px/1.4 Arial, sans-serif; }
 button, input { font: inherit; }

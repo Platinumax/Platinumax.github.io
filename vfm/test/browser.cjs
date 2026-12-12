@@ -1,11 +1,17 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { existsSync } = require('node:fs');
+const { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } = require('node:fs');
 const { pathToFileURL } = require('node:url');
 const test = require('node:test');
 const { chromium } = require('playwright-core');
+const { stageApp } = require('../tools/bundle-entry.cjs');
 
-const index = pathToFileURL(path.resolve(__dirname, '../app/index.html')).href;
+const scratch = path.resolve(__dirname, '../.build');
+mkdirSync(scratch, { recursive: true });
+const generated = mkdtempSync(path.join(scratch, 'browser-'));
+stageApp(generated);
+const index = pathToFileURL(path.join(generated, 'index.html')).href;
+const html = readFileSync(path.join(generated, 'index.html'), 'utf8');
 const target = process.env.VFM_BROWSER_PATH || (process.platform === 'win32' ?
   'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe' : '');
 const catalog = { status: 'ok', page: 1, has_next_page: false, items: [{
@@ -22,6 +28,14 @@ async function browserPage(t, options = {}) {
   return page;
 }
 
+function entryOnly(name, transform = text => text) {
+  const folder = path.join(generated, name);
+  mkdirSync(folder);
+  const file = path.join(folder, 'index.html');
+  writeFileSync(file, transform(html));
+  return pathToFileURL(file).href;
+}
+
 test('static startup wordmark remains visible when JavaScript is disabled', { timeout: 20000 }, async t => {
   const page = await browserPage(t, { javaScriptEnabled: false });
   await page.goto(index);
@@ -31,34 +45,42 @@ test('static startup wordmark remains visible when JavaScript is disabled', { ti
   assert.equal(await page.locator('#shell').isVisible(), false);
 });
 
-test('failure to load a local script leaves a visible startup report', { timeout: 20000 }, async t => {
+test('only index.html is needed with local resources absent and Filmix unreachable', { timeout: 20000 }, async t => {
   const page = await browserPage(t);
-  await page.route('**/core.js', route => route.abort());
-  await page.goto(index);
-  await page.getByText('Не загружен core.js').waitFor();
-  assert(await page.locator('#boot-screen h1').isVisible());
-  assert.match(await page.locator('#boot-events').innerText(), /core\.js · ошибка загрузки/);
+  const attemptedFiles = [];
+  page.on('request', request => { if (request.url().startsWith('file:')) attemptedFiles.push(request.url()); });
+  await page.route('https://api.filmix.tv/**', route => route.abort());
+  const singleFile = entryOnly('only-html');
+  await page.goto(singleFile + '?token=fixture-secret#also-hidden');
+  await page.getByRole('alert').getByText('Нет доступа к Filmix', { exact: false }).waitFor();
+  await page.locator('[data-key="nav-diagnostics"]').click();
+  const environment = await page.locator('#screen .launch-environment').innerText();
+  assert.match(environment, /location\.href: file:.*index\.html/);
+  assert.match(environment, /document\.baseURI: file:.*index\.html/);
+  assert.match(environment, /core\.js → file:.*only-html\/core\.js/);
+  assert.doesNotMatch(environment, /fixture-secret|also-hidden/);
+  assert.match(await page.locator('#diagnostic-events').innerText(), /Встроенный PNG · отображается/);
+  assert.deepEqual(attemptedFiles.map(url => url.split('?')[0]), [singleFile]);
 });
 
 test('a startup JavaScript exception is logged without exposing raw error text', { timeout: 20000 }, async t => {
   const page = await browserPage(t);
-  await page.route('**/app.js', route => route.fulfill({ contentType: 'application/javascript', body: 'throw new TypeError("fixture-secret");' }));
-  await page.goto(index);
-  await page.getByText('Скрипты загружены, первый экран не отрисован').waitFor();
+  await page.goto(entryOnly('broken-init', text => text.replace(/<script id="vfm-runtime">[\s\S]*?<\/script>/,
+    '<script id="vfm-runtime">window.VFMStart.start(function () { throw new TypeError("fixture-secret"); });</script>')));
+  await page.getByText('Ошибка JavaScript', { exact: true }).waitFor();
   const report = await page.locator('#boot-events').innerText();
   assert.match(report, /TypeError/);
   assert.doesNotMatch(report, /fixture-secret/);
 });
 
-test('missing stylesheet does not hide the static report or navigation', { timeout: 20000 }, async t => {
+test('missing bundled styles do not hide the static report or navigation', { timeout: 20000 }, async t => {
   const page = await browserPage(t);
-  await page.route('**/style.css', route => route.abort());
   await page.route('https://api.filmix.tv/**', route => route.abort());
-  await page.goto(index);
+  await page.goto(entryOnly('missing-style', text => text.replace(/<style id="vfm-style">[\s\S]*?<\/style>/, '')));
   await page.locator('[data-key="nav-diagnostics"]').waitFor();
   assert(await page.locator('#boot-screen h1').isVisible());
-  await page.getByText('Таблица стилей недоступна.', { exact: false }).waitFor();
-  assert.match(await page.locator('#boot-events').innerText(), /style\.css · ошибка загрузки/);
+  await page.locator('#boot-status').getByText('Встроенные стили не применились.', { exact: false }).waitFor();
+  assert.match(await page.locator('#boot-events').innerText(), /Ресурс · Встроенные стили не применились/);
 });
 
 test('navigation and live diagnostics work while Filmix is pending and after HTTP failure', { timeout: 20000 }, async t => {

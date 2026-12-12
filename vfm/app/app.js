@@ -402,7 +402,7 @@
     var hls = typeof probe.canPlayType === 'function' ?
       (probe.canPlayType('application/vnd.apple.mpegurl') || probe.canPlayType('application/x-mpegURL')) : '';
     el('p', 'caption', 'Возможности движка · MP4 H.264/AAC: ' + (mp4 || 'нет ответа') + ' · HLS: ' + (hls || 'нет ответа'), screen);
-    el('p', 'meta', window.navigator.userAgent, screen);
+    el('pre', 'launch-environment', boot.environment().join('\n'), screen);
     var entries = el('ul', 'events', null, screen);
     entries.id = 'diagnostic-events';
     refreshDiagnostics();

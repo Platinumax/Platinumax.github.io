@@ -12,9 +12,11 @@
     #boot-screen p, #boot-screen li { margin: 5px 0; font-size: 20px; }
     #boot-screen ol { margin: 8px 0; max-height: 210px; overflow: auto; }
     #boot-logo { float: right; width: 80px; height: 80px; }
+    .launch-environment { padding: 10px; color: #eee1da; background: #1b1926; font: 15px/1.4 monospace; white-space: pre-wrap; word-break: break-all; }
     #boot-alert { position: fixed; left: 4%; right: 4%; bottom: 12px; z-index: 999; padding: 10px; color: #fff0cc; background: #3e2638; }
   </style>
-  <!-- The local boot screen and collector also diagnose failures in the resources governed by CSP. -->
+  <style id="vfm-style">/* VFM_BUNDLED_CSS */</style>
+  <!-- Trusted in-package code precedes the policy, which still restricts requests made by the running app. -->
   <script id="vfm-bootstrap">
     (function (window, document) {
       'use strict';
@@ -24,21 +26,24 @@
       var timeline;
       var alert;
       var panel;
-      var stylesheet = 'loading';
+      var stylesheet = false;
       var interfaceReady = false;
-      var loadingScript = '';
+      var scheduled = false;
+      var environment = [];
+
+      function appendEvent(text) {
+        var item = document.createElement('li');
+        item.textContent = text;
+        timeline.insertBefore(item, timeline.firstChild);
+        if (timeline.children.length > 12) { timeline.removeChild(timeline.lastChild); }
+      }
 
       function log(section, message) {
         var text = section + ' · ' + message;
         if (entries.length && entries[0].text === text) { return; }
         entries.unshift({ time: new Date().toLocaleTimeString(), text: text });
         if (entries.length > 32) { entries.pop(); }
-        if (panel && !panel.hasAttribute('hidden')) {
-          var item = document.createElement('li');
-          item.textContent = text;
-          timeline.insertBefore(item, timeline.firstChild);
-          if (timeline.children.length > 12) { timeline.removeChild(timeline.lastChild); }
-        }
+        if (panel && !panel.hasAttribute('hidden')) { appendEvent(text); }
         if (typeof window.VFMStart.refresh === 'function') { window.VFMStart.refresh(); }
       }
 
@@ -49,19 +54,48 @@
         } else if (status) { status.textContent = message; }
       }
 
-      function hideBootWhenReady() {
-        if (stylesheet === 'ready' && interfaceReady) { panel.setAttribute('hidden', 'hidden'); }
+      function safePath(value) {
+        return String(value || '').split(/[?#]/)[0].replace(/^(https?:\/\/)[^/]*@/i, '$1');
+      }
+
+      function resolvedPath(relative) {
+        var link = document.createElement('a');
+        link.href = relative;
+        return safePath(link.href);
+      }
+
+      function checkLogo() {
+        var logo = document.getElementById('boot-logo');
+        function report() { log('Ресурс', 'Встроенный PNG · ' + (logo.naturalWidth ? 'отображается' : 'не декодирован')); }
+        if (logo.complete) { report(); }
+        else { logo.onload = logo.onerror = report; }
+      }
+
+      function reportError(errorName, source) {
+        var known = /\b(TypeError|ReferenceError|SyntaxError|RangeError|SecurityError|Error)\b/.exec(errorName || '');
+        log('JavaScript', (known ? known[1] : 'Ошибка выполнения') + ' · ' + source);
+        showFailure('Ошибка JavaScript');
       }
 
       window.VFMStart = {
         log: log,
         events: function () { return entries.slice(); },
+        environment: function () { return environment.slice(); },
+        start: function (initialize) {
+          scheduled = true;
+          document.addEventListener('DOMContentLoaded', function () {
+            log('Запуск', 'Выполняем встроенные core.js, filmix.js и app.js');
+            try { initialize.call(window); }
+            catch (error) { reportError(error && error.name, 'index.html · встроенный код'); return; }
+            if (!interfaceReady) { showFailure('Встроенный код не отрисовал первый экран'); }
+          });
+        },
         ready: function () {
           log('Запуск', 'Первый экран отрисован. Запросы Filmix выполняются отдельно.');
           interfaceReady = true;
           document.getElementById('shell').removeAttribute('hidden');
-          if (stylesheet === 'ready') { hideBootWhenReady(); }
-          else if (stylesheet === 'loading') { status.textContent = 'Интерфейс открыт, ожидаем таблицу стилей.'; }
+          if (stylesheet) { panel.setAttribute('hidden', 'hidden'); }
+          else { status.textContent = 'Встроенные стили не применились. Интерфейс открыт в базовом виде.'; }
         }
       };
 
@@ -71,13 +105,7 @@
           return;
         }
         if (!event.message) { return; }
-        var name = /\b(TypeError|ReferenceError|SyntaxError|RangeError|SecurityError|Error)\b/.exec(
-          event.error && event.error.name || event.message);
-        var source = /(?:^|\/)(core\.js|filmix\.js|app\.js|index\.html)$/.exec(event.filename || '');
-        var location = source ? source[1] + ':' + (event.lineno || 0) : loadingScript;
-        var detail = (name ? name[1] : 'Ошибка выполнения') + (location ? ' · ' + location : '');
-        log('JavaScript', detail);
-        showFailure('Ошибка JavaScript');
+        reportError(event.error && event.error.name || event.message, 'index.html' + (event.lineno ? ':' + event.lineno : ''));
       }, true);
 
       document.addEventListener('securitypolicyviolation', function (event) {
@@ -85,79 +113,50 @@
         log('Политика загрузки', directive ? directive[1] : 'Ресурс заблокирован');
       });
 
-      function loadResource(node, label, start, done) {
-        var finished = false;
-        var timer = window.setTimeout(function () { finish(false, 'тайм-аут'); }, 5000);
-        function finish(ok, result) {
-          if (finished) { return; }
-          finished = true;
-          window.clearTimeout(timer);
-          log('Ресурс', label + ' · ' + result);
-          done(ok);
-        }
-        node.onload = function () { finish(true, 'загружен'); };
-        node.onerror = function () { finish(false, 'ошибка загрузки'); };
-        log('Ресурс', label + ' · загрузка');
-        try { start(); } catch (error) { finish(false, 'ошибка запуска загрузки'); }
-      }
-
       document.addEventListener('DOMContentLoaded', function () {
         panel = document.getElementById('boot-screen');
         status = document.getElementById('boot-status');
         timeline = document.getElementById('boot-events');
         alert = document.getElementById('boot-alert');
+        entries.slice().reverse().forEach(function (entry) { appendEvent(entry.text); });
         status.textContent = 'HTML открыт, запускаем VFM.';
         log('Запуск', 'HTML готов · JavaScript запущен · ' + window.location.protocol);
-
-        var logo = document.getElementById('boot-logo');
-        if (logo.complete) { log('Ресурс', 'assets/icon.png · ' + (logo.naturalWidth ? 'загружен' : 'ошибка загрузки')); }
-        else { loadResource(logo, 'assets/icon.png', function () {}, function () {}); }
-
-        var css = document.createElement('link');
-        css.rel = 'stylesheet';
-        css.href = 'style.css';
-        loadResource(css, 'style.css', function () { document.head.appendChild(css); }, function (ok) {
-          stylesheet = ok ? 'ready' : 'failed';
-          if (ok) { hideBootWhenReady(); }
-          else { status.textContent = 'Таблица стилей недоступна. Подробности ниже.'; }
+        environment = [
+          'location.href: ' + safePath(window.location.href),
+          'document.baseURI: ' + (safePath(document.baseURI) || 'недоступен'),
+          'Движок: ' + window.navigator.userAgent,
+          'Старт: HTML, CSS, JavaScript и PNG внутри index.html',
+          'Расчёт путей без загрузки (параметры URL скрыты):'
+        ];
+        ['style.css', 'core.js', 'filmix.js', 'app.js', 'assets/icon.png', 'assets/test-360.mp4', 'assets/test-240.mp4'].forEach(function (relative) {
+          environment.push(relative + ' → ' + resolvedPath(relative));
         });
-
-        var scripts = [['core.js', 'VFMCore'], ['filmix.js', 'VFMFilmix'], ['app.js', '']];
-        function next(index) {
-          if (index === scripts.length) {
-            if (!interfaceReady) { showFailure('Скрипты загружены, первый экран не отрисован'); }
-            return;
-          }
-          var entry = scripts[index];
-          loadingScript = entry[0];
-          var script = document.createElement('script');
-          script.src = entry[0];
-          loadResource(script, entry[0], function () { document.head.appendChild(script); }, function (ok) {
-            loadingScript = '';
-            if (!ok) { showFailure('Не загружен ' + entry[0]); return; }
-            if (entry[1] && !window[entry[1]]) {
-              log('JavaScript', entry[0] + ' · модуль не инициализирован');
-              showFailure('Не запустился ' + entry[0]);
-              return;
-            }
-            next(index + 1);
-          });
+        document.getElementById('boot-environment').textContent = environment.join('\n');
+        try { stylesheet = window.getComputedStyle(document.getElementById('vfm-style-probe')).display === 'none'; }
+        catch (error) { stylesheet = false; }
+        log('Ресурс', stylesheet ? 'Встроенные стили применены' : 'Встроенные стили не применились');
+        checkLogo();
+        if (!scheduled) {
+          log('JavaScript', 'Встроенный код не зарегистрировал запуск');
+          showFailure('Интерфейс не запущен');
         }
-        next(0);
       });
     }(window, document));
   </script>
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https:; media-src 'self' https:; connect-src https://api.filmix.tv https://filmix.gg; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <script id="vfm-runtime">/* VFM_BUNDLED_JS */</script>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; media-src 'self' https:; connect-src https://api.filmix.tv https://filmix.gg; object-src 'none'; base-uri 'none'; form-action 'none'">
 </head>
 <body>
   <section id="boot-screen" aria-label="Запуск VFM">
-    <img id="boot-logo" src="assets/icon.png" alt="">
+    <img id="boot-logo" src="VFM_BUNDLED_ICON" alt="">
     <h1>VFM</h1>
-    <p>Vlas Filmix · 0.1.1</p>
+    <p>Vlas Filmix · 0.1.2</p>
     <p id="boot-status" role="status">Стартовая страница открыта. Ожидаем JavaScript.</p>
     <noscript><p>Браузер не исполняет JavaScript. Каталог в этом режиме недоступен.</p></noscript>
     <ol id="boot-events" aria-label="Журнал запуска"></ol>
+    <pre id="boot-environment" class="launch-environment">Сведения о движке и путях появятся после запуска диагностики.</pre>
   </section>
+  <span id="vfm-style-probe" aria-hidden="true"></span>
   <p id="boot-alert" role="alert" hidden></p>
   <div id="shell" hidden>
     <header id="topbar"></header>

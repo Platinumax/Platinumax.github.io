@@ -1,10 +1,10 @@
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { mkdirSync, readFileSync, statSync, writeFileSync } = require('node:fs');
+const { mkdirSync, mkdtempSync, readFileSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
+const { stageApp } = require('./bundle-entry.cjs');
 
 const root = path.resolve(__dirname, '..');
-const app = path.join(root, 'app');
 const packages = path.join(root, 'releases');
 const pkg = require('../package.json');
 const info = require('../app/appinfo.json');
@@ -12,11 +12,12 @@ const rawRoot = 'https://raw.githubusercontent.com/Platinumax/Platinumax.github.
 const packageName = `${info.id}_${info.version}_all.ipk`;
 
 if (pkg.version !== info.version) throw new Error('package.json and appinfo.json versions differ');
-for (const file of ['assets/icon.png', 'assets/icon-large.png', 'assets/test-240.mp4', 'assets/test-360.mp4']) {
-  if (!statSync(path.join(app, file)).size) throw new Error(`Missing app asset: ${file}`);
-}
 mkdirSync(packages, { recursive: true });
 if (!process.argv.includes('--catalog-only')) {
+  const staging = path.join(root, '.build');
+  mkdirSync(staging, { recursive: true });
+  const app = mkdtempSync(path.join(staging, 'package-'));
+  stageApp(app);
   const cli = require.resolve('@webos-tools/cli/bin/ares-package.js');
   const result = spawnSync(process.execPath, [cli, '--no-minify', '-o', packages, app], { cwd: root, stdio: 'inherit' });
   if (result.error) throw result.error;
