@@ -9,5 +9,6 @@
   "icon": "assets/icon.png",
   "largeIcon": "assets/icon-large.png",
   "resolution": "1280x720",
-  "disableBackHistoryAPI": true
+  "disableBackHistoryAPI": true,
+  "requiredACG": []
 }

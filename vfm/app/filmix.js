@@ -126,7 +126,7 @@
             }
             if (error) { done(error); return; }
             if (!raw || typeof raw !== 'object') { done(failure('response')); return; }
-            done(null, core.tracks(raw, signedIn));
+            done(null, core.tracks(raw));
           });
         }
         if (session && !access) {

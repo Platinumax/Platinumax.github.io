@@ -1,0 +1,25 @@
+# Интеграция Filmix и проверки совместимости
+
+## Источники
+
+- `go-filmix` на коммите `32e4e4f522537943a035ddf1be303782e0b7f6d0` (MIT) описывает мобильный `/api/v2`, авторизацию устройства и модели фильма и сериала. `fx.js` из магазина Lampa использует этот класс API через CORS-прокси. Исходный код этих проектов не копировался. [go-filmix](https://github.com/n0madic/go-filmix/tree/32e4e4f522537943a035ddf1be303782e0b7f6d0), [магазин расширений Lampa](https://github.com/lampaplugins/store/blob/main/extensions.json)
+- Независимый мобильный HTTP-контроль `check_update` вернул JSON. Для прямого HTTPS-запроса `filmixapp.cyou` не прошёл проверку имени сертификата, а `filmixapp.vip` не ответил в срок. Для входа VFM использует другой сервис. [Домены go-filmix](https://github.com/n0madic/go-filmix/blob/32e4e4f522537943a035ddf1be303782e0b7f6d0/client/discover.go)
+- Lampac (AGPL-3.0 для изученной версии) содержит серверный адаптер Filmix TV на `https://api.filmix.tv`. VFM написан независимо на JavaScript и опирается на наблюдаемый протокол и проверенные ответы. Не импортирует Lampac и не использует чужой прокси, ключ партнёра или подмену User-Agent. [Маршруты и вход Filmix TV](https://github.com/immisterio/Lampac/blob/main/Modules/OnlinePaid/Filmix/Controllers/FilmixTV.cs), [структуры ответов](https://github.com/immisterio/Lampac/blob/main/Modules/OnlinePaid/Filmix/Models/FilmixTV.cs)
+
+## Протокол шифрованного подключения
+
+| Маршрут Filmix TV | Что подтверждено |
+| --- | --- |
+| `GET /api-fx/list` с `limit`, `page` и `search` | Реальные ответы с `status`, `items`, `page` и `has_next_page`. Жанры представлены объектами с `id`, `name`, `alt_name`. `Origin: null` разрешён. |
+| `GET /api-fx/post/{id}/video-links` | Реальные гостевые ответы. Фильм возвращает массив с `voiceover` и `files`. Сериал возвращает группы по озвучке и сезону с `episodes`. Обнаружены HTTPS HLS и поля `quality` и `proPlus`. |
+| `GET /api-fx/request-token` | Получен JSON с `token`, `code`, `expire`. Проверки показали, что выдача временного токена может быть нестабильной. |
+| `POST /api-fx/auth` и `GET /api-fx/refresh` | По исходникам Lampac запрос входа содержит `user_name`, `user_passw`, `session` и заголовок `hash`. У запроса обновления `refreshToken` и тот же заголовок. Реальный сервер разрешил необходимые CORS-заголовки в OPTIONS. Успешные вход и обновление с реальным аккаунтом ещё не подтверждены. |
+| Публичная карточка Filmix | Наблюдался переход `filmix.fm` → `filmix.gg`. Страница на `filmix.gg` разрешила CORS и предоставила блок `full-story` в Windows-1251. Извлекается текст, без загрузки стороннего HTML в интерфейс. |
+
+Гостевой источник с `proPlus: false`, возвращённый Filmix, отдал HLS v3 по HTTPS. Флаг `proPlus` присутствовал и в гостевом ответе, поэтому сам факт выдачи URL не доказывает право просмотра. VFM скрывает такие варианты до проверки прав конкретной подписки.
+
+## LG webOS
+
+- LG указывает Chromium 38 для webOS 3.x. Код проверяется парсером ECMAScript 5. В клиенте применяются `XMLHttpRequest`, `localStorage`, DOM и один медиаэлемент. [Версии движка LG](https://webostv.developer.lge.com/develop/specifications/web-api-and-web-engine)
+- Плеер передаёт MP4 и HLS видеодвижку телевизора. Локальные 240p и 360p клипы сгенерированы из тестовой шкалы и синусоиды, H.264 Baseline и AAC. Нативные HLS, сертификаты хостов CDN, реальные кодеки потоков и управление физическим пультом проверяются на целевой модели. [Протоколы LG](https://webostv.developer.lge.com/develop/specifications/streaming-protocol-drm), [коды пульта](https://webostv.developer.lge.com/develop/guides/magic-remote)
+- Схема каталога сверена с работающим каталогом с `paging` и `packages`, вложенным манифестом, URL IPK, размером и SHA-256. VFM публикуется в отдельном каталоге пользователя. [Пример действующего каталога](https://tolgakurtuluss.github.io/awesome-webos/apps.json), [документация Homebrew](https://github.com/webosbrew/apps-repo)

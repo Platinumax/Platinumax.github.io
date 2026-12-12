@@ -1,0 +1,125 @@
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { existsSync } = require('node:fs');
+const { pathToFileURL } = require('node:url');
+const test = require('node:test');
+const { chromium } = require('playwright-core');
+
+const index = pathToFileURL(path.resolve(__dirname, '../app/index.html')).href;
+const target = process.env.VFM_BROWSER_PATH || (process.platform === 'win32' ?
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe' : '');
+const catalog = { status: 'ok', page: 1, has_next_page: false, items: [{
+  id: 17, title: 'Тестовый сериал', original_name: 'Local test', year: 2026, last_episode: 2,
+  url: 'https://filmix.fm/seria/drama/17-test.html', genres: [{ id: 1, name: 'Драмы' }]
+}] };
+
+async function browserPage(t) {
+  if (target) assert(existsSync(target), 'Set VFM_BROWSER_PATH to a Chromium executable');
+  const browser = await chromium.launch(target ? { executablePath: target, headless: true } : { headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  page.setDefaultTimeout(10000);
+  return page;
+}
+
+async function key(page, code) {
+  await page.evaluate(value => {
+    const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'keyCode', { value });
+    document.activeElement.dispatchEvent(event);
+  }, code);
+}
+
+test('mock catalog, ordinary remote navigation, sign-in errors, live media element and resume', { timeout: 50000 }, async t => {
+  const page = await browserPage(t);
+  const errors = [];
+  let searches = 0;
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('https://api.filmix.tv/**', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const headers = { 'access-control-allow-origin': 'null', 'access-control-allow-methods': 'GET,POST,OPTIONS',
+      'access-control-allow-headers': 'authorization,content-type,hash' };
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    if (url.searchParams.has('search')) searches += 1;
+    const file = { quality: 480, url: 'https://example.test/fixture.m3u8', proPlus: false };
+    const season = { season: 1, episodes: { e2: { episode: 2, files: [file] }, e1: { episode: 1, files: [file] } } };
+    let body = catalog;
+    let status = 200;
+    if (url.pathname.endsWith('/request-token')) body = { token: 'mock-hash' };
+    if (url.pathname.endsWith('/auth')) { status = 401; body = { status: 'error' }; }
+    if (url.pathname.endsWith('/video-links')) body = { Дубляж: { 'season-1': season } };
+    await route.fulfill({ status, headers, json: body });
+  });
+  await page.route('https://filmix.gg/**', route => route.fulfill({ status: 200, headers: {
+    'access-control-allow-origin': '*', 'content-type': 'text/html; charset=utf-8'
+  }, body: '<div class="full-story">Проверка описания карточки.</div>' }));
+
+  const byKey = name => page.locator(`[data-key="${name}"]`);
+  await page.goto(index);
+  await byKey('item-17').waitFor();
+  await byKey('cat-all').focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-key')), 'cat-s0');
+  await byKey('item-17').focus();
+  await page.keyboard.press('Enter');
+  await byKey('episode-1').waitFor();
+  await byKey('episode-1').click();
+  await page.getByText('Проверка описания карточки.').waitFor();
+  await key(page, 461);
+  await byKey('item-17').waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-key')), 'item-17');
+  await byKey('nav-search').click();
+  await byKey('search-field').fill('Сериал');
+  await byKey('search-field').press('Enter');
+  await byKey('item-17').waitFor();
+  assert.equal(searches, 1);
+  await byKey('nav-account').click();
+  await byKey('login').fill('mock-account');
+  await byKey('password').fill('mock-password');
+  await byKey('sign-in').click();
+  await page.getByRole('alert').getByText('Filmix отклонил вход', { exact: false }).waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem('vfm.session')), null);
+
+  await byKey('nav-diagnostics').click();
+  await byKey('test-player').click();
+  await byKey('item-100000002').click();
+  await byKey('season-1').click();
+  await byKey('episode-1').click();
+  await byKey('quality-1').click();
+  await byKey('watch').click();
+  await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0.2);
+  assert.match(await page.locator('video').getAttribute('src'), /test-240\.mp4$/);
+  await byKey('forward').click();
+  await page.waitForFunction(() => document.querySelector('video')?.currentTime >= 9);
+  await key(page, 19);
+  await page.waitForFunction(() => document.querySelector('video')?.paused);
+  await key(page, 461);
+  await byKey('resume').waitFor();
+  await byKey('resume').click();
+  await page.waitForFunction(() => document.querySelector('video')?.currentTime >= 9);
+  await key(page, 461);
+  await page.reload();
+  await byKey('nav-history').click();
+  await byKey('history-0').waitFor();
+  assert.match(await byKey('history-0').textContent(), /Сезон 2, серия 2/);
+  assert.deepEqual(errors, []);
+});
+
+test('live HTTPS Filmix catalog, search and guest media options in Edge', { skip: process.env.VFM_LIVE !== '1', timeout: 45000 }, async t => {
+  const page = await browserPage(t);
+  const failures = [];
+  page.on('requestfailed', req => failures.push(`${new URL(req.url()).hostname}: ${req.failure()?.errorText}`));
+  try {
+    await page.goto(index);
+    await page.locator('.tile').first().waitFor({ timeout: 15000 });
+    await page.locator('[data-key="nav-search"]').click();
+    await page.locator('[data-key="search-field"]').fill('Solaris');
+    await page.locator('[data-key="search-submit"]').click();
+    await page.locator('[data-key="item-3218"]').click();
+    await page.locator('[data-key="watch"]').waitFor();
+    assert.match(await page.locator('#screen h1').textContent(), /Солярис/i);
+  } catch (error) {
+    throw new Error(`${error.message}\nFailed requests: ${failures.join(', ')}`);
+  }
+});
