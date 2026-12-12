@@ -118,31 +118,51 @@ async function main() {
 
     const mock = `<script>
       window.XMLHttpRequest = function () {};
+      window.testAuth = [];
       window.XMLHttpRequest.prototype.open = function (method, url, async) {
-        if (method !== 'GET' || async !== true) { throw new Error('Expected an asynchronous GET'); }
+        if (async !== true) { throw new Error('Expected an asynchronous request'); }
+        this.method = method;
         this.url = url;
       };
       window.XMLHttpRequest.prototype.setRequestHeader = function () {};
-      window.XMLHttpRequest.prototype.send = function () {
+      window.XMLHttpRequest.prototype.send = function (body) {
         var xhr = this;
         window.setTimeout(function () {
           xhr.status = 200;
-          xhr.responseText = JSON.stringify({ status: 'ok', has_next_page: false,
+          if (xhr.url.indexOf('://filmix.gg/') !== -1) {
+            xhr.responseText = '<span itemprop="aggregateRating"><meta itemprop="bestRating" content="10"><meta itemprop="worstRating" content="0"><meta itemprop="ratingValue" content="7"><meta itemprop="ratingCount" content="129"></span>';
+          } else if (/request-token/.test(xhr.url)) {
+            window.testAuth.push('challenge');
+            xhr.responseText = '{"token":"fixture-hash"}';
+          } else if (xhr.url.slice(-5) === '/auth') {
+            window.testAuth.push(body);
+            xhr.responseText = '{"accessToken":"fixture-access","refreshToken":"fixture-refresh"}';
+          } else { xhr.responseText = JSON.stringify({ status: 'ok', has_next_page: false,
             items: [{ id: 701, title: /search=/.test(xhr.url) ? 'Результат поиска' : 'Проверочный фильм',
-              url: 'https://filmix.fm/film/drama/701-example.html', genres: [{ name: 'Драмы' }] }] });
+              url: 'https://filmix.fm/film/drama/701-example.html', genres: [{ name: 'Драмы' }] }] }); }
           xhr.onload();
         }, 140);
       };
     </script>`;
     await open(fixture('mock-catalog', { change: html => html.replace('<script id="vfm-bootstrap">', mock + '<script id="vfm-bootstrap">') }));
     await until('document.querySelector("[data-key=item-701]").textContent.indexOf("Проверочный фильм") >= 0');
+    await until('document.querySelector("[data-key=item-701] .filmix-score").textContent === "Filmix 7/10"');
     assert.equal(await evaluate('getComputedStyle(document.querySelector(".tile")).display'), 'inline-block');
     await evaluate('document.querySelector("[data-key=nav-search]").click()');
     await evaluate('document.querySelector("[data-key=search-field]").value="Проверка"; document.querySelector("[data-key=search-submit]").click()');
     await until('document.querySelector("[data-key=item-701]").textContent.indexOf("Результат поиска") >= 0');
     await evaluate('document.querySelector("[data-key=search-submit]").focus(); var back=document.createEvent("Event"); back.initEvent("keydown",true,true); Object.defineProperty(back,"keyCode",{value:461}); document.activeElement.dispatchEvent(back);');
     await until('document.querySelector("[data-key=item-701]").textContent.indexOf("Проверочный фильм") >= 0');
-    console.log('PASS catalog tiles, search handler and TV Back key in Chromium 38 with mocked XMLHttpRequest');
+    await evaluate('document.querySelector("[data-key=nav-account]").click()');
+    const fieldEnter = (field, value) => `(function(){ var input=document.getElementById(${JSON.stringify(field)}); input.focus(); input.value=${JSON.stringify(value)}; var key=document.createEvent('Event'); key.initEvent('keydown',true,true); Object.defineProperty(key,'keyCode',{value:13}); input.dispatchEvent(key); return input.value; }())`;
+    assert.equal(await evaluate(fieldEnter('login', 'fixture-user')), 'fixture-user');
+    assert.equal(await evaluate(fieldEnter('password', 'fixture-pass')), 'fixture-pass');
+    assert.equal(await evaluate('document.activeElement.getAttribute("data-key")'), 'sign-in');
+    assert.equal(await evaluate('window.testAuth.length'), 0);
+    await evaluate('document.querySelector("[data-key=sign-in]").click()');
+    await until('!!document.querySelector("[data-key=sign-out]")');
+    assert.equal(await evaluate('window.testAuth.length'), 2);
+    console.log('PASS Filmix rating, search, TV Back and Enter without implicit sign-in in Chromium 38 with mocked XMLHttpRequest');
 
     const noScript = fixture('no-script', { change: html => html.replace(/<script id="vfm-bootstrap">[\s\S]*?<\/script>/, '') });
     await open(noScript);

@@ -134,11 +134,12 @@ test('mock catalog, ordinary remote navigation, sign-in errors, live media eleme
   });
   await page.route('https://filmix.gg/**', route => route.fulfill({ status: 200, headers: {
     'access-control-allow-origin': '*', 'content-type': 'text/html; charset=utf-8'
-  }, body: '<div class="full-story">Проверка описания карточки.</div>' }));
+  }, body: '<div class="full-story">Проверка описания карточки.</div><span itemprop="aggregateRating"><meta itemprop="bestRating" content="10"><meta itemprop="worstRating" content="0"><meta itemprop="ratingValue" content="7"><meta itemprop="ratingCount" content="129"></span>' }));
 
   const byKey = name => page.locator(`[data-key="${name}"]`);
   await page.goto(index);
   await byKey('item-17').waitFor();
+  await byKey('item-17').getByText('Filmix 7/10').waitFor();
   await byKey('cat-all').focus();
   await page.keyboard.press('ArrowRight');
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-key')), 'cat-s0');
@@ -147,6 +148,7 @@ test('mock catalog, ordinary remote navigation, sign-in errors, live media eleme
   await byKey('episode-1').waitFor();
   await byKey('episode-1').click();
   await page.getByText('Проверка описания карточки.').waitFor();
+  await page.locator('.details').getByText('Filmix 7/10').waitFor();
   await key(page, 461);
   await byKey('item-17').waitFor();
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-key')), 'item-17');
@@ -154,6 +156,7 @@ test('mock catalog, ordinary remote navigation, sign-in errors, live media eleme
   await byKey('search-field').fill('Сериал');
   await byKey('search-field').press('Enter');
   await byKey('item-17').waitFor();
+  await byKey('item-17').getByText('Filmix 7/10').waitFor();
   assert.equal(searches, 1);
   await byKey('nav-account').click();
   await byKey('login').fill('mock-account');
@@ -185,6 +188,60 @@ test('mock catalog, ordinary remote navigation, sign-in errors, live media eleme
   await byKey('history-0').waitFor();
   assert.match(await byKey('history-0').textContent(), /Сезон 2, серия 2/);
   assert.deepEqual(errors, []);
+});
+
+test('keyboard Enter confirms each account field, while only the button sends one sign-in', { timeout: 25000 }, async t => {
+  const page = await browserPage(t);
+  const transactions = [];
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route('https://api.filmix.tv/**', async route => {
+    const url = new URL(route.request().url());
+    const headers = { 'access-control-allow-origin': 'null', 'access-control-allow-methods': 'GET,POST,OPTIONS',
+      'access-control-allow-headers': 'authorization,content-type,hash' };
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    if (url.pathname.endsWith('/request-token')) {
+      transactions.push({ path: 'request-token' });
+      return route.fulfill({ status: 200, headers, json: { token: 'mock-hash' } });
+    }
+    if (url.pathname.endsWith('/auth')) {
+      transactions.push({ path: 'auth', credentials: route.request().postDataJSON() });
+      await pending;
+      return route.fulfill({ status: 200, headers, json: { accessToken: 'mock-access', refreshToken: 'mock-refresh' } });
+    }
+    return route.fulfill({ status: 200, headers, json: { status: 'ok', items: [] } });
+  });
+  try {
+    const key = name => page.locator(`[data-key="${name}"]`);
+    await page.goto(index);
+    await key('nav-account').click();
+    await key('login').fill('account-example');
+    await key('login').press('Enter');
+    assert.equal(await key('login').inputValue(), 'account-example');
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-key')), 'sign-in');
+    assert.deepEqual(transactions, []);
+    await key('sign-in').click();
+    await page.getByRole('alert').getByText('Введите логин и пароль Filmix.').waitFor();
+    assert.equal(await key('login').inputValue(), 'account-example');
+    assert.deepEqual(transactions, []);
+    await key('password').fill('pass-example');
+    await key('password').press('Enter');
+    assert.equal(await key('password').inputValue(), 'pass-example');
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-key')), 'sign-in');
+    assert.deepEqual(transactions, []);
+    await key('sign-in').press('Enter');
+    await key('sign-in').waitFor();
+    assert.equal(await key('sign-in').isDisabled(), true);
+    await key('sign-in').evaluate(el => { el.click(); el.form.dispatchEvent(new Event('submit', { cancelable: true })); });
+    release();
+    await key('sign-out').waitFor();
+    assert.deepEqual(transactions, [{ path: 'request-token' }, { path: 'auth', credentials: {
+      user_name: 'account-example', user_passw: 'pass-example', session: true
+    } }]);
+    const data = await page.evaluate(() => localStorage.getItem('vfm.session'));
+    assert.match(data, /mock-refresh/);
+    assert.doesNotMatch(data, /account-example|pass-example|mock-access/);
+  } finally { release(); }
 });
 
 test('live HTTPS Filmix catalog, search and guest media options in Edge', { skip: process.env.VFM_LIVE !== '1', timeout: 45000 }, async t => {

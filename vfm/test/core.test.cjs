@@ -46,6 +46,42 @@ test('Filmix TV record uses current field names, genre shape and canonical synop
   assert.equal(filmix.synopsisText('<meta name="description" content="Other">'), '');
 });
 
+test('uses the Filmix rating exclusively from the public AggregateRating block', () => {
+  const metadata = (score, count) => `<span itemprop="aggregateRating" itemscope itemtype="https://schema.org/AggregateRating">
+    <meta itemprop="bestRating" content="10"><meta itemprop="worstRating" content="0">
+    <meta itemprop="ratingValue" content="${score}"><meta itemprop="ratingCount" content="${count}">
+    <span class="rateinf ratePos">90</span></span>`;
+  const unrelated = '<span class="kinopoisk">7.403</span><meta itemprop="ratingValue" content="9">';
+  assert.equal(filmix.ratingValue(unrelated + metadata(7, 129)), 7);
+  assert.equal(filmix.ratingValue(metadata('7,4', 3)), 7.4);
+  assert.equal(filmix.ratingValue(metadata(0, 6)), 0);
+  assert.equal(filmix.ratingValue(metadata(0, 0)), null);
+  assert.equal(filmix.ratingValue(metadata(12, 63)), null);
+  assert.equal(filmix.ratingValue(unrelated), null);
+  assert.equal(filmix.ratingValue('<span itemprop="aggregateRating"></span>' + unrelated), null);
+});
+
+test('auth waits for one active sign-in before sending another request', () => {
+  const pending = [];
+  const seen = [];
+  const api = filmix.create((spec, done) => {
+    seen.push(JSON.parse(JSON.stringify(spec)));
+    pending.push(done);
+  }, core.makeStorage(null), () => {});
+  const results = [];
+  const finish = error => results.push(error ? error.code : 'success');
+  api.signIn('mock-user', 'mock-pass', finish);
+  api.signIn('mock-user', 'mock-pass', finish);
+  assert.deepEqual(seen.map(item => item.path), ['/request-token']);
+  assert.deepEqual(results, ['busy']);
+  pending.shift()(null, { token: 'test-hash' });
+  api.signIn('mock-user', 'mock-pass', finish);
+  assert.deepEqual(seen.map(item => item.path), ['/request-token', '/auth']);
+  assert.equal(JSON.parse(seen[1].body).user_passw, 'mock-pass');
+  pending.shift()(null, { accessToken: 'test-access', refreshToken: 'test-refresh' });
+  assert.deepEqual(results, ['busy', 'busy', 'success']);
+});
+
 test('filters unverified premium quality, duplicates and insecure or executable media URLs', () => {
   const files = [file(1080), file(720), file(480), file(480), { quality: 720, url: 'http://example.test/x.mp4' },
     { quality: 720, url: 'javascript:alert(1)' }, { quality: 360, url: 'https://example.test@evil.test/x.mp4' }];

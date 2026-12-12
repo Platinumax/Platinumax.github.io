@@ -57,6 +57,7 @@
     var access = '';
     var epoch = 0;
     var pendingRefresh = null;
+    var signingIn = false;
 
     function request(label, spec, done) {
       var started = Date.now();
@@ -106,18 +107,24 @@
       refresh: refresh,
       signIn: function (login, password, done) {
         if (!login || !password) { done(failure('credentials')); return; }
+        if (signingIn) { done(failure('busy')); return; }
+        signingIn = true;
         var current = ++epoch;
         pendingRefresh = null;
+        function finish(error) {
+          signingIn = false;
+          done(error);
+        }
         request('Подготовка входа', { method: 'GET', path: '/request-token' }, function (error, challenge) {
-          if (epoch !== current) { password = ''; done(failure('cancelled')); return; }
-          if (error || !challenge || !hasSecret(challenge.token)) { password = ''; done(error || failure('response')); return; }
+          if (epoch !== current) { password = ''; finish(failure('cancelled')); return; }
+          if (error || !challenge || !hasSecret(challenge.token)) { password = ''; finish(error || failure('response')); return; }
           var spec = { method: 'POST', path: '/auth', headers: { 'Content-Type': 'application/json', hash: challenge.token },
             body: JSON.stringify({ user_name: login, user_passw: password, session: true }) };
           password = '';
           request('Вход', spec, function (authError, data) {
-            if (epoch !== current) { done(failure('cancelled')); return; }
-            if (authError || !save(challenge.token, data)) { done(authError || failure('signin')); return; }
-            done(null);
+            if (epoch !== current) { finish(failure('cancelled')); return; }
+            if (authError || !save(challenge.token, data)) { finish(authError || failure('signin')); return; }
+            finish(null);
           });
           delete spec.body;
         });
@@ -166,14 +173,67 @@
     }).replace(/\s+/g, ' ').trim().slice(0, 2200);
   }
 
-  function synopsis(url, done, log) {
-    if (!/^https:\/\/filmix\.gg\/(?:film|seria|mults|multser)\/[a-z0-9_/-]+\.html$/i.test(url)) { done(''); return; }
-    if (log) { log('Описание', 'Запрос отправляется · filmix.gg'); }
-    requestText(url, 'GET', {}, null, 7000, function (error, body, status) {
-      if (log) { log('Описание', networkResult(error, status)); }
-      done(!error && body && body.length <= 1200000 ? synopsisText(body) : '');
+  function ratingValue(body) {
+    var block = /<(span|div)\b[^>]*\bitemprop\s*=\s*["']aggregateRating["'][^>]*>([\s\S]{0,2500}?)<\/\1\s*>/i.exec(body);
+    if (!block) { return null; }
+    var metadata = block[2].match(/<meta\b[^>]*>/gi) || [];
+    var values = {};
+    metadata.forEach(function (tag) {
+      var name = /\bitemprop\s*=\s*["'](ratingValue|ratingCount|bestRating|worstRating)["']/i.exec(tag);
+      var value = /\bcontent\s*=\s*["'](\d+(?:[.,]\d+)?)["']/i.exec(tag);
+      if (name && value) { values[name[1].toLowerCase()] = Number(value[1].replace(',', '.')); }
     });
+    return values.ratingcount > 0 && values.bestrating === 10 && values.worstrating === 0 &&
+      values.ratingvalue >= 0 && values.ratingvalue <= 10 ? values.ratingvalue : null;
   }
 
-  return { create: create, transport: xhrTransport, synopsis: synopsis, synopsisText: synopsisText };
+  function createMetadata(log) {
+    var cache = {};
+    var keys = [];
+    var pending = {};
+    var queue = [];
+    var active = false;
+    var timer = null;
+    var nextStart = 0;
+
+    function run() {
+      if (active || timer !== null || !queue.length) { return; }
+      var wait = nextStart - Date.now();
+      if (wait > 0) {
+        timer = setTimeout(function () { timer = null; run(); }, wait);
+        return;
+      }
+      var job = queue.shift();
+      active = true;
+      nextStart = Date.now() + 1500;
+      log('Карточка Filmix', 'Запрос отправляется · filmix.gg');
+      requestText(job.url, 'GET', {}, null, 7000, function (error, body, status) {
+        log('Карточка Filmix', networkResult(error, status));
+        if (error && error.status === 429) { nextStart = Date.now() + 45000; }
+        var page = null;
+        if (!error && body && body.length <= 1200000) {
+          page = { description: synopsisText(body), rating: ratingValue(body) };
+          if (!cache[job.url]) { keys.push(job.url); }
+          cache[job.url] = page;
+          if (keys.length > 72) { delete cache[keys.shift()]; }
+        }
+        active = false;
+        delete pending[job.url];
+        job.listeners.forEach(function (done) { done(page); });
+        run();
+      });
+    }
+
+    return function (url, done, priority) {
+      if (!/^https:\/\/filmix\.gg\/(?:film|seria|mults|multser)\/[a-z0-9_/-]+\.html$/i.test(url)) { done(null); return; }
+      if (cache[url]) { done(cache[url]); return; }
+      if (pending[url]) { pending[url].listeners.push(done); return; }
+      var job = { url: url, listeners: [done] };
+      pending[url] = job;
+      if (priority) { queue.unshift(job); } else { queue.push(job); }
+      run();
+    };
+  }
+
+  return { create: create, transport: xhrTransport, createMetadata: createMetadata, synopsisText: synopsisText, ratingValue: ratingValue };
 }));

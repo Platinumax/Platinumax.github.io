@@ -39,6 +39,8 @@ h2 { font-size: 22px; letter-spacing: -.015em; }
 .tile-text b, .tile-text span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .tile-text b { font-size: 17px; }
 .tile-text span { font-size: 14px; color: #d4cbd9; }
+.tile-text .filmix-score, .details > .filmix-score { display: inline-block; margin-top: 5px; padding: 2px 6px; border-radius: 4px; color: #ffdcac; background: #403047; font-weight: bold; font-size: 15px; }
+.details > .filmix-score { margin-top: 12px; padding: 5px 9px; font-size: 18px; }
 .notice { max-width: 750px; margin: 12px 0; padding: 15px 18px; border-left: 3px solid #ffbb83; background: #30283a; color: #f8dfce; border-radius: 8px; }
 .details { max-width: 1050px; }
 .detail-poster { width: 20%; float: right; margin: 4px 0 20px 24px; border-radius: 12px; overflow: hidden; }
