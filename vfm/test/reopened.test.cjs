@@ -2,6 +2,25 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const filmix = require('../app/filmix');
 
+test('429 respects both Retry-After formats and backs off when CORS hides the header', t => {
+  const sent = network(t);
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000000 });
+  const load = filmix.createMetadata(() => {});
+  for (let id = 1; id <= 5; id++) load('https://filmix.gg/film/' + id + '.html', () => {}, false, id);
+  function limit(index, header, delay) {
+    sent[index].getResponseHeader = key => key === 'Retry-After' ? header : null;
+    sent[index].reply(429, '');
+    t.mock.timers.tick(delay - 1);
+    assert.equal(sent.length, index + 1);
+    t.mock.timers.tick(1);
+    assert.equal(sent.length, index + 2);
+  }
+  limit(0, '75', 75000);
+  limit(1, null, 90000);
+  limit(2, new Date(Date.now() + 210000).toUTCString(), 210000);
+  limit(3, 'invalid', 300000);
+});
+
 function network(t) {
   const sent = [];
   global.XMLHttpRequest = class {
@@ -16,6 +35,32 @@ function network(t) {
   t.after(() => { delete global.XMLHttpRequest; });
   return sent;
 }
+
+test('authenticated Filmix profile uses observed plan flags and logout accepts an empty HTTP 204', t => {
+  const sent = network(t);
+  let session = null;
+  const store = {
+    get: () => session,
+    set: (key, value) => { session = value; return true; },
+    remove: () => { session = null; return true; }
+  };
+  const events = [];
+  const api = filmix.create(filmix.transport, store, (...event) => events.push(event));
+  api.signIn('local-name', 'fixture-password', error => assert.equal(error, null));
+  sent[0].reply(200, '{"token":"test-hash"}');
+  sent[1].reply(200, '{"accessToken":"sample-access","refreshToken":"sample-refresh","is_pro":false,"is_pro_plus":true}');
+  assert.deepEqual(api.profile(), { name: 'local-name', subscription: 'Подписка PRO+' });
+  api.refresh(error => assert.ifError(error));
+  sent[2].reply(200, '{"accessToken":"renewed-access"}');
+  assert.equal(api.profile().subscription, 'Подписка PRO+');
+  api.logout();
+  assert.equal(session, null);
+  assert.equal(api.account(), 'guest');
+  assert.match(sent[3].url, /\/api-fx\/user\/logout$/);
+  sent[3].reply(204, '');
+  assert.match(JSON.stringify(events), /HTTP 204/);
+  assert.doesNotMatch(JSON.stringify(events), /fixture-password|renewed-access|test-hash/);
+});
 
 test('scroll, slow requests, shared ID, expiry and stale votes on failure', t => {
   const sent = network(t);

@@ -21,7 +21,15 @@
       xhr.onload = function () {
         if (!xhr.status) { callback(failure('network')); return; }
         if (xhr.status < 200 || xhr.status >= 300) {
-          callback(failure('http', xhr.status), xhr.responseText);
+          var problem = failure('http', xhr.status);
+          if (xhr.status === 429) {
+            try {
+              var retry = (xhr.getResponseHeader('Retry-After') || '').trim();
+              if (/^\d+$/.test(retry)) { problem.delay = Number(retry) * 1000; }
+              else if (/GMT$/i.test(retry)) { problem.delay = Date.parse(retry) - Date.now(); }
+            } catch (ignore) { /* The header may be unavailable to CORS clients. */ }
+          }
+          callback(problem, xhr.responseText);
           return;
         }
         callback(null, xhr.responseText, xhr.status);
@@ -48,6 +56,7 @@
         callback(error);
         return;
       }
+      if (spec.path === '/user/logout') { callback(null, null, status); return; }
       if (!body || body.length > 2000000) { callback(failure('response', status)); return; }
       var data;
       try { data = JSON.parse(body); }
@@ -86,6 +95,25 @@
   function hasSecret(value) { return typeof value === 'string' && value.length > 0 && value.length <= 8192; }
   function allowSession(value) { return value && hasSecret(value.hash) && hasSecret(value.refreshToken); }
 
+  var plans = { plus: 'Подписка PRO+', pro: 'Подписка PRO', free: 'Подписка неактивна', active: 'Подписка активна' };
+
+  function reportedPlan(data) {
+    if (data.is_pro_plus === true) { return 'plus'; }
+    if (data.is_pro === true) { return 'pro'; }
+    if (data.is_pro === false && data.is_pro_plus === false) { return 'free'; }
+    if (data.subscription && typeof data.subscription.active === 'boolean') {
+      return data.subscription.active ? 'active' : 'free';
+    }
+    return '';
+  }
+
+  function storedPlan(session) {
+    if (!session) { return ''; }
+    if (Object.prototype.hasOwnProperty.call(plans, session.plan)) { return session.plan; }
+    if (typeof session.subscribed === 'boolean') { return session.subscribed ? 'active' : 'free'; }
+    return '';
+  }
+
   function create(transport, storage, log) {
     var session = storage.get('session', null);
     if (!allowSession(session)) { session = null; }
@@ -114,12 +142,15 @@
     function save(hash, data, previous, login) {
       if (!data || !hasSecret(data.accessToken)) { return false; }
       access = data.accessToken;
-      session = { hash: hash, refreshToken: hasSecret(data.refreshToken) ? data.refreshToken : previous || '' };
-      session.login = login || '';
-      var subscription = data.subscription;
-      session.subscribed = subscription && typeof subscription.active === 'boolean' ? subscription.active : null;
+      session = {
+        hash: hash, refreshToken: hasSecret(data.refreshToken) ? data.refreshToken : previous && previous.refreshToken || '',
+        login: login || '', plan: reportedPlan(data) || storedPlan(previous)
+      };
       persistent = allowSession(session) && storage.set('session', session);
-      if (!allowSession(session)) { log('Сеанс', 'Filmix не прислал токен для следующего запуска'); }
+      if (!allowSession(session)) {
+        storage.remove('session');
+        log('Сеанс', 'Filmix не прислал токен для следующего запуска');
+      }
       else if (!persistent) { log('Сеанс', 'хранилище недоступно'); }
       return true;
     }
@@ -134,6 +165,14 @@
       if (!storage.remove('session')) { log('Сеанс', 'не удалось очистить хранилище'); }
     }
 
+    function logout() {
+      var signed = access && session ? { Authorization: 'Bearer ' + access, hash: session.hash } : null;
+      signOut();
+      if (signed) {
+        request('Выход из Filmix', { method: 'GET', path: '/user/logout', headers: signed }, function () {});
+      }
+    }
+
     function refresh(done) {
       if (!allowSession(session)) { done(failure('signin')); return; }
       if (pendingRefresh) { pendingRefresh.push(done); return; }
@@ -145,7 +184,7 @@
         headers: { hash: previous.hash } }, function (error, data) {
         if (epoch !== current) { listeners.forEach(function (cb) { cb(failure('cancelled')); }); return; }
         pendingRefresh = null;
-        if (!error && !save(previous.hash, data, previous.refreshToken, previous.login)) { error = failure('response'); }
+        if (!error && !save(previous.hash, data, previous, previous.login)) { error = failure('response'); }
         if (error && (error.code === 'signin' || error.status === 401 || error.status === 403)) { signOut(); }
         listeners.forEach(function (cb) { cb(error); });
       });
@@ -156,11 +195,11 @@
       account: function () { return access ? 'active' : pendingRefresh ? 'restoring' : session ? 'saved' : 'guest'; },
       profile: function () {
         return { name: session && typeof session.login === 'string' && session.login || 'Filmix',
-          subscription: !access || session.subscribed === null ? 'Подписка не уточнена' :
-            session.subscribed ? 'Подписка активна' : 'Подписка неактивна' };
+          subscription: access && plans[storedPlan(session)] || 'Подписка не уточнена' };
       },
       remembered: function () { return persistent; },
       signOut: signOut,
+      logout: logout,
       refresh: refresh,
       signIn: function (login, password, done) {
         if (!login || !password) { done(failure('credentials')); return; }
@@ -181,7 +220,7 @@
           password = '';
           request('Вход', spec, function (authError, data) {
             if (epoch !== current) { finish(failure('cancelled')); return; }
-            if (authError || !save(challenge.token, data, '', login)) { finish(authError || failure('response')); return; }
+            if (authError || !save(challenge.token, data, null, login)) { finish(authError || failure('response')); return; }
             finish(null);
           });
           delete spec.body;
@@ -251,6 +290,8 @@
     var active = 0;
     var timer = null;
     var nextStart = 0;
+    var backoff = 45000;
+    var limitedUntil = 0;
     // Keep only public counts. A restored pair must not suppress a detail synopsis request.
     var pairs = [];
     var saved = storage && storage.get('votes', []);
@@ -272,7 +313,7 @@
       if (active >= 2 || timer !== null || !queue.length) { return; }
       var wait = nextStart - Date.now();
       if (wait > 0) {
-        timer = setTimeout(function () { timer = null; run(); }, wait);
+        timer = setTimeout(function () { timer = null; run(); }, Math.min(wait, 2147483647));
         return;
       }
       var job = queue.shift();
@@ -281,7 +322,12 @@
       log('Карточка Filmix', 'Запрос отправляется · filmix.gg');
       requestText(job.url, 'GET', {}, null, 7000, function (error, body, status) {
         log('Карточка Filmix', networkResult(error, status));
-        if (error && error.status === 429) { nextStart = Date.now() + 45000; }
+        if (error && error.status === 429) {
+          var hint = isFinite(error.delay) && error.delay > 0 ? error.delay : 0;
+          limitedUntil = Math.max(limitedUntil, Date.now() + Math.max(backoff, hint));
+          nextStart = Math.max(nextStart, limitedUntil);
+          backoff = Math.min(300000, backoff * 2);
+        } else if (!error && Date.now() >= limitedUntil) { backoff = 45000; }
         var page = null;
         var id = job.id;
         var old = load.peek(id);

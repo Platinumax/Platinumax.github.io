@@ -623,7 +623,7 @@
       } else if (state === 'restoring') { notice(screen, 'Проверяем сохранённый сеанс Filmix…'); }
       else { button(screen, 'recover-session', 'Восстановить сеанс', restoreSession, 'button primary'); }
       button(screen, 'sign-out', 'Выйти из аккаунта', function () {
-        api.signOut(); current.notice = ''; restoreError = null; refreshDetailCache(); render('login');
+        api.logout(); current.notice = ''; restoreError = null; refreshDetailCache(); render('login');
       });
       return;
     }
