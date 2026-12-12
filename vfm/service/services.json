@@ -1,0 +1,5 @@
+{
+  "id": "io.github.platinumax.vfm.session",
+  "description": "VFM Filmix website session",
+  "services": [{ "name": "io.github.platinumax.vfm.session" }]
+}

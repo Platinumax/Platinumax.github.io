@@ -19,7 +19,8 @@ if (!process.argv.includes('--catalog-only')) {
   const app = mkdtempSync(path.join(staging, 'package-'));
   stageApp(app);
   const cli = require.resolve('@webos-tools/cli/bin/ares-package.js');
-  const result = spawnSync(process.execPath, [cli, '--no-minify', '-o', packages, app], { cwd: root, stdio: 'inherit' });
+  const service = path.join(root, 'service');
+  const result = spawnSync(process.execPath, [cli, '--no-minify', '-o', packages, app, service], { cwd: root, stdio: 'inherit' });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`ares-package failed (${result.status})`);
 }

@@ -7,13 +7,14 @@ const packageAssets = ['appinfo.json', 'assets/icon.png', 'assets/icon-large.png
 function renderEntry() {
   const readText = name => readFileSync(path.join(source, name), 'utf8');
   const css = readText('style.css');
-  const js = ['core.js', 'filmix.js', 'app.js'].map(readText).join('\n;\n');
+  const js = ['core.js', 'filmix.js', 'site-account.js', 'app.js'].map(readText).join('\n;\n');
   if (/<\/script/i.test(js) || /<\/style/i.test(css)) throw new Error('A bundled source contains an HTML closing tag');
   const version = JSON.parse(readText('appinfo.json')).version;
   const hash = require('node:crypto').createHash('sha256');
   for (const file of ['index.html', ...packageAssets]) hash.update(readFileSync(path.join(source, file)));
   const build = hash.update(css).update(js).digest('hex').slice(0, 10);
   const replacements = {
+    VFM_VERSION: version,
     VFM_BUILD_LABEL: version + ' · ' + build,
     '/* VFM_BUNDLED_CSS */': css,
     '/* VFM_BUNDLED_JS */': `\nwindow.VFMStart.start(function () {\n${js}\n});\n`,

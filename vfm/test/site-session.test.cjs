@@ -1,0 +1,65 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { cookieJar, authenticated, updateCookies } = require('../service/transport');
+const createSession = require('../service/session');
+
+const authCookies = ['dle_user_id=a', 'dle_password=b', 'dle_hash=c'].map(cookie => cookie + '; Path=/; Secure; HttpOnly');
+
+test('website cookies are restricted to Filmix.gg and expiry and deletion are respected', () => {
+  const jar = cookieJar();
+  updateCookies(jar, authCookies.concat([
+    'remember_me=blocked; Path=/; Domain=unrelated.example',
+    'FILMIXNET=blocked; Path=/some/subpath',
+    'minotaurs=expired; Path=/; Max-Age=0',
+    'x-a-key=allowed; Path=/; Domain=.filmix.gg',
+  ]));
+  assert(authenticated(jar));
+  assert.deepEqual(Object.keys(cookieJar(jar)).sort(), ['dle_hash', 'dle_password', 'dle_user_id', 'x-a-key']);
+  updateCookies(jar, ['dle_hash=c; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT']);
+  assert(!authenticated(jar));
+});
+
+test('website login verifies the server session, restores it from storage and removes it on local logout', async () => {
+  let saved = null;
+  const store = {
+    read: () => saved,
+    write: jar => { saved = cookieJar(jar); return true; },
+    remove: () => { saved = null; return true; }
+  };
+  const routes = [];
+  function request(jar, route, fields, done) {
+    routes.push(route);
+    if (route === '/') { done(null, 200, 'guest'); return; }
+    if (route === '/engine/ajax/user_auth.php') {
+      assert.deepEqual(fields, { login_name: 'test-user', login_password: 'test-password', login_not_save: '1', login: 'submit' });
+      updateCookies(jar, authCookies);
+      done(null, 200, 'AUTHORIZED');
+      return;
+    }
+    assert(authenticated(jar));
+    done(null, 200, '{"type":"success"}');
+  }
+  const invoke = (session, method, data = {}) => new Promise(resolve => session[method](data, resolve));
+  const login = await invoke(createSession(request, store), 'signIn', { login: 'test-user', password: 'test-password' });
+  assert.deepEqual(routes, ['/', '/engine/ajax/user_auth.php', '/api/notifications/get']);
+  assert.deepEqual(login, { ok: true, active: true, remembered: true, code: '', status: 200 });
+  assert(authenticated(saved));
+  assert(!JSON.stringify(saved).includes('test-password'));
+  const relaunched = createSession(request, store);
+  assert((await invoke(relaunched, 'status')).active);
+  assert.deepEqual(await invoke(relaunched, 'logout'), { ok: true, active: false, remembered: false, code: '', status: 0 });
+  assert.equal(saved, null);
+});
+
+test('HTTP 200 without AUTHORIZED cannot create or replace a session', async () => {
+  const existing = cookieJar();
+  updateCookies(existing, authCookies);
+  const store = { read: () => existing, write: () => assert.fail('unexpected write'), remove: () => assert.fail('unexpected remove') };
+  function request(jar, route, fields, done) {
+    assert(!authenticated(jar));
+    done(null, 200, route === '/' ? 'guest' : 'Unauthorized');
+  }
+  const session = createSession(request, store);
+  const result = await new Promise(resolve => session.signIn({ login: 'test-user', password: 'wrong' }, resolve));
+  assert.deepEqual(result, { ok: false, active: false, remembered: true, code: 'signin', status: 200 });
+});

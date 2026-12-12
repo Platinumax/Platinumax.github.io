@@ -78,6 +78,16 @@ for (const file of packageAssets) {
 for (const dir of [prefix, `${prefix}assets/`]) assert(modes.get(dir) & 0o001, `Packaged directory is not traversable: ${dir}`);
 const packagedMetadata = JSON.parse(contents.get(`${prefix}appinfo.json`).toString());
 assert.deepEqual(packagedMetadata, app);
+const service = require('../service/package.json');
+const serviceMetadata = require('../service/services.json');
+assert.equal(service.version, app.version);
+assert.equal(serviceMetadata.id, service.name);
+const servicePrefix = 'usr/palm/services/' + service.name + '/';
+for (const file of ['package.json', 'services.json', 'service.js', 'session.js', 'store.js', 'transport.js']) {
+  const packaged = contents.get(servicePrefix + file);
+  assert(packaged && packaged.equals(readFileSync(path.join(root, 'service', file))), 'Invalid service asset: ' + file);
+  if (file.endsWith('.js')) acorn.parse(packaged.toString(), { ecmaVersion: 5 });
+}
 const entryPoint = contents.get(prefix + packagedMetadata.main).toString();
 assert(modes.get(prefix + packagedMetadata.main) & 0o004);
 assert.equal(entryPoint, renderEntry());

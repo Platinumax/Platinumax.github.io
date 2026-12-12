@@ -8,7 +8,7 @@
   var boot = window.VFMStart;
   var storage;
   try { storage = core.makeStorage(window.localStorage); } catch (error) { storage = core.makeStorage(null); }
-  var api = filmix.create(filmix.transport, storage, log);
+  var api = window.VFMSiteAccount.attach(filmix.create(filmix.transport, storage, log), log);
   var loadMetadata = filmix.createMetadata(log, storage);
   var view = { name: 'catalog', page: 1, category: '', genre: '', query: '' };
   var stack = [];
@@ -49,6 +49,8 @@
     if (error.code === 'network') { return 'Нет доступа к Filmix по HTTPS. Проверьте сеть и дату телевизора. Подробности в диагностике.'; }
     if (error.code === 'credentials') { return 'Введите логин и пароль Filmix.'; }
     if (error.code === 'busy') { return 'Запрос входа уже выполняется.'; }
+    if (error.code === 'service') { return 'Служба входа VFM недоступна. Проверьте установку IPK или выберите вход через ТВ API.'; }
+    if (error.code === 'storage') { return 'Не удалось удалить сохранённый сеанс с телевизора.'; }
     if (error.code === 'signin' || error.status === 401 || error.status === 403) { return 'Filmix отклонил вход или доступ. Проверьте данные и подписку либо войдите снова.'; }
     if (error.status === 429) { return 'Filmix ограничил частоту запросов. Повторите позже.'; }
     if (error.code === 'response') { return 'Filmix вернул ответ в неожиданном формате.'; }
@@ -607,7 +609,7 @@
 
   function showAccount() {
     var current = view;
-    var state = api.account();
+    var state = current.websiteForm ? 'guest' : api.account();
     title(state === 'guest' ? 'Вход в Filmix' : 'Личный кабинет');
     if (state !== 'guest' && current.notice) { notice(screen, current.notice, !!current.failed); }
     if (restoreError && !current.notice) {
@@ -618,12 +620,29 @@
       if (state === 'active') {
         var profile = api.profile();
         el('p', 'caption', 'Вы вошли. ' + profile.name + ' · ' + profile.subscription, screen);
-        notice(screen, 'Управление подпиской в VFM недоступно. Используйте сайт Filmix.');
+        if (profile.website) {
+          notice(screen, 'Вход на Filmix.gg подтверждён. Встроенный плеер продолжает использовать источники ТВ API.');
+        } else {
+          notice(screen, 'Управление подпиской в VFM недоступно. Используйте сайт Filmix.');
+          if (api.supportsSite) {
+            button(screen, 'link-website', 'Войти через Filmix.gg', function () {
+              current.websiteForm = true; current.mobileLogin = false; current.notice = ''; current.failed = false;
+              render('login');
+            });
+          }
+        }
         if (!api.remembered()) { notice(screen, 'Сеанс действует до закрытия VFM. Сохранить его для следующего запуска не удалось.'); }
       } else if (state === 'restoring') { notice(screen, 'Проверяем сохранённый сеанс Filmix…'); }
       else { button(screen, 'recover-session', 'Восстановить сеанс', restoreSession, 'button primary'); }
       button(screen, 'sign-out', 'Выйти из аккаунта', function () {
-        api.logout(); current.notice = ''; restoreError = null; refreshDetailCache(); render('login');
+        function finishLogout(error) {
+          current.notice = error ? message(error) : ''; current.failed = !!error; restoreError = null;
+          if (!error) { refreshDetailCache(); }
+          if (view === current) { render(error ? 'sign-out' : 'login'); }
+          else { refreshAccountChrome(); }
+        }
+        if (api.supportsSite) { api.logout(finishLogout); }
+        else { api.logout(); finishLogout(null); }
       });
       return;
     }
@@ -636,6 +655,9 @@
     }
     var login = field('login', 'Логин Filmix', 'text');
     var password = field('password', 'Пароль', 'password');
+    if (api.supportsSite) {
+      notice(form, current.mobileLogin ? 'Вход через ТВ API Filmix.' : 'Вход через сайт Filmix.gg.');
+    }
     var actions = el('div', 'row account-actions', null, form);
     var toggle = button(actions, 'show-password', 'Показать пароль', function () {
       var visible = password.type === 'password';
@@ -646,6 +668,16 @@
     toggle.disabled = !!current.waiting;
     var submitButton = button(actions, 'sign-in', current.waiting ? 'Вход…' : 'Войти', submit, 'button primary');
     submitButton.disabled = !!current.waiting;
+    if (api.supportsSite) {
+      button(actions, 'switch-login', current.websiteForm ? 'К личному кабинету' : current.mobileLogin ? 'Вход через Filmix.gg' : 'Вход через ТВ API', function () {
+        if (current.websiteForm) {
+          current.websiteForm = false; current.notice = ''; current.failed = false;
+          render('link-website'); return;
+        }
+        current.mobileLogin = !current.mobileLogin; current.notice = ''; current.failed = false;
+        render('login');
+      }).disabled = !!current.waiting;
+    }
     submitButton.addEventListener('keydown', function (event) {
       if ((event.keyCode || event.which) === 13 && event.repeat) { event.preventDefault(); }
     });
@@ -676,12 +708,12 @@
       }
       password.value = '';
       current.waiting = true; current.notice = ''; render();
-      api.signIn(name, phrase, finish);
+      api.signIn(name, phrase, finish, current.mobileLogin);
     }
     function finish(error) {
       current.waiting = false; current.failed = !!error;
       current.notice = error ? message(error) : 'Вход подтверждён сервером Filmix.';
-      if (!error) { restoreError = null; refreshDetailCache(); }
+      if (!error) { current.websiteForm = false; restoreError = null; refreshDetailCache(); }
       if (view === current) { render(error ? 'login' : 'sign-out'); }
       else { refreshAccountChrome(); }
     }
@@ -872,5 +904,12 @@
   render();
   boot.ready();
   ensureFocus('cat-all');
-  window.setTimeout(restoreSession, 0);
+  window.setTimeout(function () {
+    if (api.initializeSite && api.account() === 'guest') {
+      api.initializeSite(function () {
+        if (view.name === 'account' && api.account() !== 'guest') { render('sign-out'); }
+        else { refreshAccountChrome(); }
+      });
+    } else { restoreSession(); }
+  }, 0);
 }(window, document, window.VFMCore, window.VFMFilmix));
