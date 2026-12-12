@@ -52,7 +52,8 @@
     if (error.code === 'signin' || error.status === 401 || error.status === 403) { return 'Filmix отклонил вход или доступ. Проверьте данные и подписку либо войдите снова.'; }
     if (error.status === 429) { return 'Filmix ограничил частоту запросов. Повторите позже.'; }
     if (error.code === 'response') { return 'Filmix вернул ответ в неожиданном формате.'; }
-    return 'Запрос к Filmix не выполнен' + (error.status ? ' (HTTP ' + error.status + ')' : '') + '.';
+    if (error.status >= 500) { return 'Ошибка сервера Filmix. Попробуйте позже.'; }
+    return 'Filmix не принял запрос. Повторите попытку позже.';
   }
 
   function title(text, subtitle) {
@@ -87,24 +88,28 @@
   function focusAndReveal(node) {
     node.focus();
     reveal(node);
+    window.requestAnimationFrame(function () {
+      if (document.activeElement === node && shell.contains(node)) { reveal(node); }
+    });
   }
 
   function reveal(node) {
     var bounds = node.getBoundingClientRect();
-    var height = window.innerHeight || document.documentElement.clientHeight;
+    var top = shell.getBoundingClientRect().top;
+    var height = shell.clientHeight;
     var margin = 12;
-    if (bounds.top < margin || bounds.height > height - margin * 2) {
-      window.scrollBy(0, bounds.top - margin);
-    } else if (bounds.bottom > height - margin) {
-      window.scrollBy(0, bounds.bottom - height + margin);
+    if (bounds.top < top + margin || bounds.height > height - margin * 2) {
+      shell.scrollTop += bounds.top - top - margin;
+    } else if (bounds.bottom > top + height - margin) {
+      shell.scrollTop += bounds.bottom - top - height + margin;
     }
   }
 
   function enter(next) {
-    stack.push({ view: view, key: focusKey(), y: window.pageYOffset });
+    stack.push({ view: view, key: focusKey(), y: shell.scrollTop });
     if (stack.length > 8) { stack.shift(); }
     view = next;
-    window.scrollTo(0, 0);
+    shell.scrollTop = 0;
     render();
   }
 
@@ -117,7 +122,8 @@
     }
     view = previous.view;
     render(previous.key);
-    window.scrollTo(0, previous.y);
+    shell.scrollTop = previous.y;
+    if (shell.contains(document.activeElement)) { reveal(document.activeElement); }
   }
 
   function tab(name) {
@@ -142,7 +148,8 @@
   }
 
   function accountLabel() {
-    return api.account() === 'guest' ? 'Войти' : 'Аккаунт Filmix';
+    var profile = api.profile();
+    return api.account() === 'guest' ? 'Войти' : profile.name.slice(0, 22) + '\n' + profile.subscription;
   }
 
   function refreshAccountChrome() {
@@ -205,7 +212,7 @@
         if (replace && (current.resetFocus || focus === 'next' || focus === 'previous' || focus === 'retry-catalog')) {
           focus = current.resetFocus || 'cat-' + (current.category || 'all');
           current.resetFocus = '';
-          if (view === current) { window.scrollTo(0, 0); }
+          if (view === current) { shell.scrollTop = 0; }
         }
       }
       if (view === current) { render(focus); }
@@ -342,13 +349,45 @@
     }
   }
 
+  var loadingVotes = false;
+  var voteTimer;
+  function scheduleVotes() {
+    window.clearTimeout(voteTimer);
+    voteTimer = window.setTimeout(loadVisibleVotes, 220);
+  }
+  shell.addEventListener('scroll', scheduleVotes);
+  function loadVisibleVotes() {
+    if (loadingVotes) { return; }
+    var tiles = screen.querySelectorAll('.tile');
+    var area = shell.getBoundingClientRect();
+    for (var i = 0; i < tiles.length; i += 1) {
+      var tile = tiles[i];
+      var bounds = tile.getBoundingClientRect();
+      if (!tile.voteUrl || bounds.bottom <= area.top || bounds.top >= area.bottom) { continue; }
+      loadingVotes = true;
+      loadMetadata(tile.voteUrl, function (page) {
+        loadingVotes = false;
+        if (page && page.votes && screen.contains(tile)) {
+          var badge = el('div', 'filmix-votes card-votes', null, tile);
+          el('span', 'likes', '▲ ' + page.votes.likes, badge).title = 'Лайки';
+          el('span', 'dislikes', '▼ ' + page.votes.dislikes, badge).title = 'Дизлайки';
+        }
+        scheduleVotes();
+      });
+      tile.voteUrl = '';
+      return;
+    }
+  }
+
   function renderTiles(items, historyEntries) {
+    scheduleVotes();
     var shelf = el('div', 'posters', null, screen);
     items.forEach(function (item, index) {
       var entry = historyEntries && historyEntries[index];
       var key = entry ? 'history-' + index : 'item-' + item.id;
       var node = button(shelf, key, '', function () { details(item, entry); }, 'tile');
       poster(item, node);
+      if (item.page) { node.voteUrl = item.page; }
       var text = el('div', 'tile-text', null, node);
       el('b', '', item.title, text);
       if (entry) {
@@ -557,15 +596,17 @@
   function showAccount() {
     var current = view;
     var state = api.account();
-    title('Аккаунт Filmix', 'Авторизация выполняется напрямую на сервере Filmix по HTTPS.');
-    if (current.notice) { notice(screen, current.notice, !!current.failed); }
+    title(state === 'guest' ? 'Вход в Filmix' : 'Личный кабинет');
+    if (state !== 'guest' && current.notice) { notice(screen, current.notice, !!current.failed); }
     if (restoreError && !current.notice) {
       notice(screen, state === 'guest' ? 'Срок сохранённого сеанса истёк. Войдите в Filmix снова.' :
         'Сеанс сохранён. ' + message(restoreError), true);
     }
     if (state !== 'guest') {
       if (state === 'active') {
-        el('p', 'caption', 'Вы вошли. Качество зависит от доступа вашего аккаунта.', screen);
+        var profile = api.profile();
+        el('p', 'caption', 'Вы вошли. ' + profile.name + ' · ' + profile.subscription, screen);
+        notice(screen, 'Управление подпиской в VFM недоступно. Используйте сайт Filmix.');
         if (!api.remembered()) { notice(screen, 'Сеанс действует до закрытия VFM. Сохранить его для следующего запуска не удалось.'); }
       } else if (state === 'restoring') { notice(screen, 'Проверяем сохранённый сеанс Filmix…'); }
       else { button(screen, 'recover-session', 'Восстановить сеанс', restoreSession, 'button primary'); }
@@ -583,21 +624,30 @@
     }
     var login = field('login', 'Логин Filmix', 'text');
     var password = field('password', 'Пароль', 'password');
-    var submitButton = button(form, 'sign-in', current.waiting ? 'Вход…' : 'Войти', submit, 'button primary');
+    var actions = el('div', 'row account-actions', null, form);
+    var toggle = button(actions, 'show-password', 'Показать пароль', function () {
+      var visible = password.type === 'password';
+      password.type = visible ? 'text' : 'password';
+      toggle.textContent = visible ? 'Скрыть пароль' : 'Показать пароль';
+      toggle.setAttribute('aria-pressed', String(visible));
+    });
+    toggle.disabled = !!current.waiting;
+    var submitButton = button(actions, 'sign-in', current.waiting ? 'Вход…' : 'Войти', submit, 'button primary');
     submitButton.disabled = !!current.waiting;
     submitButton.addEventListener('keydown', function (event) {
       if ((event.keyCode || event.which) === 13 && event.repeat) { event.preventDefault(); }
     });
     var validation = notice(form, '', true);
-    validation.setAttribute('hidden', 'hidden');
+    if (current.failed && current.notice) { validation.textContent = current.notice; }
+    else { validation.setAttribute('hidden', 'hidden'); }
     form.addEventListener('submit', function (event) { event.preventDefault(); });
     [login, password].forEach(function (input) {
       input.addEventListener('keydown', function (event) {
         if ((event.keyCode || event.which) !== 13) { return; }
         event.preventDefault();
         event.stopPropagation();
-        input.blur();
-        submitButton.focus();
+        if (event.repeat) { return; }
+        focusAndReveal(input === login ? password : submitButton);
       });
     });
     function submit(event) {

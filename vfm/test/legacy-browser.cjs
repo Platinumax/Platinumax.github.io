@@ -168,7 +168,7 @@ async function main() {
     assert.equal(await evaluate('document.activeElement.getAttribute("data-key")'), 'item-702');
     for (let step = 0; step < 3; step += 1) await evaluate(send(40));
     await until('document.querySelectorAll(".tile").length === 35');
-    assert(await evaluate('window.pageYOffset > 0 && document.activeElement.getBoundingClientRect().bottom <= window.innerHeight'));
+    assert(await evaluate('document.getElementById("shell").scrollTop > 0 && document.activeElement.getBoundingClientRect().bottom <= window.innerHeight'));
     assert.equal(await evaluate('window.testPages.join(",")'), '1,2');
     assert.equal(await evaluate('document.querySelectorAll("[data-key=item-718]").length'), 1);
     const beforeDetails = await evaluate('document.activeElement.getAttribute("data-key")');

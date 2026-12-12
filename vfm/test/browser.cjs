@@ -141,6 +141,9 @@ test('mock catalog, ordinary remote navigation, sign-in errors, live media eleme
   const byKey = name => page.locator(`[data-key="${name}"]`);
   await page.goto(index);
   await byKey('item-17').waitFor();
+  await byKey('item-17').locator('.card-votes').waitFor();
+  assert.equal(await byKey('item-17').locator('.likes').textContent(), '▲ 358');
+  assert.equal(await byKey('item-17').locator('.dislikes').textContent(), '▼ 180');
   await byKey('cat-all').focus();
   await page.keyboard.press('ArrowRight');
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-key')), 'cat-s0');
@@ -223,13 +226,17 @@ test('keyboard Enter confirms each account field, while only the button sends on
     await key('login').fill('account-example');
     await key('login').press('Enter');
     assert.equal(await key('login').inputValue(), 'account-example');
-    assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-key')), 'sign-in');
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-key')), 'password');
     assert.deepEqual(transactions, []);
     await key('sign-in').click();
     await page.getByRole('alert').getByText('Введите логин и пароль Filmix.').waitFor();
     assert.equal(await key('login').inputValue(), 'account-example');
     assert.deepEqual(transactions, []);
     await key('password').fill('pass-example');
+    assert.equal(await key('password').getAttribute('type'), 'password');
+    await key('show-password').click();
+    assert.equal(await key('password').getAttribute('type'), 'text');
+    await key('show-password').click();
     await key('password').press('Enter');
     assert.equal(await key('password').inputValue(), 'pass-example');
     assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-key')), 'sign-in');
@@ -245,7 +252,7 @@ test('keyboard Enter confirms each account field, while only the button sends on
     } }]);
     const data = await page.evaluate(() => localStorage.getItem('vfm.session'));
     assert.match(data, /mock-refresh/);
-    assert.doesNotMatch(data, /account-example|pass-example|mock-access/);
+    assert.doesNotMatch(data, /pass-example|mock-access/);
   } finally { release(); }
 });
 
@@ -277,18 +284,18 @@ test('Down reveals cards, appends one page at a time and Back restores scroll an
   await page.keyboard.press('ArrowRight');
   assert.equal(await focused(), 'item-2');
   for (let i = 0; i < 3; i += 1) await page.keyboard.press('ArrowDown');
-  assert(await page.evaluate(() => window.pageYOffset > 450));
+  assert(await page.evaluate(() => document.getElementById('shell').scrollTop > 450));
   assert(await page.evaluate(() => document.activeElement.getBoundingClientRect().bottom <= window.innerHeight));
   await page.waitForFunction(() => document.querySelectorAll('.tile').length === 35);
   assert.deepEqual(calls, [1, 2]);
   assert.equal(await byKey('item-18').count(), 1);
   const item = await focused();
-  const scroll = await page.evaluate(() => window.pageYOffset);
+  const scroll = await page.evaluate(() => document.getElementById('shell').scrollTop);
   await page.keyboard.press('Enter');
   await page.getByText('Filmix не выдал доступных HTTPS-источников', { exact: false }).waitFor();
   await key(page, 461);
   assert.equal(await focused(), item);
-  assert.equal(await page.evaluate(() => window.pageYOffset), scroll);
+  assert.equal(await page.evaluate(() => document.getElementById('shell').scrollTop), scroll);
   await byKey('next').click();
   await byKey('retry-catalog').waitFor();
   assert.equal(await page.locator('.tile').count(), 35);

@@ -30,10 +30,16 @@
     } catch (error) { callback(failure('network')); }
   }
 
+  var sequence = 0;
   function xhrTransport(spec, callback) {
     var headers = { Accept: 'application/json' };
     Object.keys(spec.headers || {}).forEach(function (name) { headers[name] = spec.headers[name]; });
-    requestText(base + spec.path, spec.method, headers, spec.body, 12000, function (error, body, status) {
+    // Avoid replaying cached challenges or rotated sessions on legacy WebKit.
+    var path = spec.path;
+    if (path === '/request-token' || path.indexOf('/refresh?') === 0) {
+      path += (path.indexOf('?') < 0 ? '?' : '&') + '_=' + Date.now() + '-' + (++sequence);
+    }
+    requestText(base + path, spec.method, headers, spec.body, 12000, function (error, body, status) {
       if (error) {
         if (error.status === 400 && spec.path.indexOf('/refresh?') === 0 && rejectsSession(body)) {
           error = failure('signin', 400);
@@ -86,10 +92,13 @@
       });
     }
 
-    function save(hash, data, previous) {
+    function save(hash, data, previous, login) {
       if (!data || !hasSecret(data.accessToken)) { return false; }
       access = data.accessToken;
       session = { hash: hash, refreshToken: hasSecret(data.refreshToken) ? data.refreshToken : previous || '' };
+      session.login = login || '';
+      var subscription = data.subscription;
+      session.subscribed = subscription && typeof subscription.active === 'boolean' ? subscription.active : null;
       persistent = allowSession(session) && storage.set('session', session);
       if (!allowSession(session)) { log('Сеанс', 'Filmix не прислал токен для следующего запуска'); }
       else if (!persistent) { log('Сеанс', 'хранилище недоступно'); }
@@ -98,6 +107,7 @@
 
     function signOut() {
       epoch += 1;
+      signingIn = false;
       access = '';
       session = null;
       persistent = false;
@@ -116,7 +126,7 @@
         headers: { hash: previous.hash } }, function (error, data) {
         if (epoch !== current) { listeners.forEach(function (cb) { cb(failure('cancelled')); }); return; }
         pendingRefresh = null;
-        if (!error && !save(previous.hash, data, previous.refreshToken)) { error = failure('response'); }
+        if (!error && !save(previous.hash, data, previous.refreshToken, previous.login)) { error = failure('response'); }
         if (error && (error.code === 'signin' || error.status === 401 || error.status === 403)) { signOut(); }
         listeners.forEach(function (cb) { cb(error); });
       });
@@ -124,6 +134,11 @@
 
     return {
       account: function () { return access ? 'active' : pendingRefresh ? 'restoring' : session ? 'saved' : 'guest'; },
+      profile: function () {
+        return { name: session && typeof session.login === 'string' && session.login || 'Filmix',
+          subscription: !access || session.subscribed === null ? 'Подписка не уточнена' :
+            session.subscribed ? 'Подписка активна' : 'Подписка неактивна' };
+      },
       remembered: function () { return persistent; },
       signOut: signOut,
       refresh: refresh,
@@ -134,7 +149,7 @@
         var current = ++epoch;
         pendingRefresh = null;
         function finish(error) {
-          signingIn = false;
+          if (current === epoch) { signingIn = false; }
           done(error);
         }
         request('Подготовка входа', { method: 'GET', path: '/request-token' }, function (error, challenge) {
@@ -145,7 +160,7 @@
           password = '';
           request('Вход', spec, function (authError, data) {
             if (epoch !== current) { finish(failure('cancelled')); return; }
-            if (authError || !save(challenge.token, data)) { finish(authError || failure('signin')); return; }
+            if (authError || !save(challenge.token, data, '', login)) { finish(authError || failure('response')); return; }
             finish(null);
           });
           delete spec.body;
@@ -247,7 +262,17 @@
     return function (url, done, priority) {
       if (!/^https:\/\/filmix\.gg\/(?:film|seria|mults|multser)\/[a-z0-9_/-]+\.html$/i.test(url)) { done(null); return; }
       if (cache[url] && cache[url].until > Date.now()) { done(cache[url].page); return; }
-      if (pending[url]) { pending[url].listeners.push(done); return; }
+      if (pending[url]) {
+        var existing = pending[url];
+        if (priority && queue.indexOf(existing) >= 0) {
+          queue.splice(queue.indexOf(existing), 1);
+          queue.unshift(existing);
+        }
+        if (existing.listeners.length < 12) { existing.listeners.push(done); }
+        else { done(null); }
+        return;
+      }
+      if (!priority && queue.length >= 2) { done(null); return; }
       var job = { url: url, listeners: [done] };
       pending[url] = job;
       if (priority) { queue.unshift(job); } else { queue.push(job); }

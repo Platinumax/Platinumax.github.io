@@ -6,7 +6,7 @@ button, input { font: inherit; }
 button { color: inherit; cursor: pointer; border: 0; }
 button:focus, input:focus { outline: 3px solid #ffd298; outline-offset: 4px; }
 button:active { opacity: .86; }
-#shell { max-width: 1600px; min-height: 100vh; margin: 0 auto; background: #141621; background: linear-gradient(145deg, #242038, #141621 49%, #10121b 80%); }
+#shell { max-width: 1600px; height: 100vh; overflow-y: auto; overflow-x: hidden; margin: 0 auto; background: #141621; background: linear-gradient(145deg, #242038, #141621 49%, #10121b 80%); }
 #topbar { height: 85px; padding: 0 5.2%; border-bottom: 1px solid #363445; display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; }
 .brand { display: inline-block; margin-right: 42px; font-size: 35px; font-weight: 900; letter-spacing: -.07em; color: #ffca89; white-space: nowrap; }
 .brand small { display: block; margin-top: -6px; color: #d6c9d3; font-size: 10px; font-weight: bold; letter-spacing: .22em; text-transform: uppercase; }
@@ -68,3 +68,8 @@ h2 { font-size: 22px; letter-spacing: -.015em; }
 .controls-hidden .overlay { opacity: 0; pointer-events: none; }
 @media (max-width: 1050px) { .tile { width: 17%; width: calc(20% - 16px); } .nav button { padding: 8px 10px; } }
 @media (max-width: 740px) { .tile { width: 27%; width: calc(33.3333% - 16px); } .brand { margin-right: 12px; } #topbar { height: auto; min-height: 75px; } }
+
+.account-actions { margin-top: 26px; }
+.nav button.account { white-space: pre-line; font-size: 15px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+.tile .card-votes { position: absolute; top: 6px; left: 6px; margin: 0; font-size: 14px; }
+.tile .card-votes span { padding: 3px 6px; margin-right: 4px; }

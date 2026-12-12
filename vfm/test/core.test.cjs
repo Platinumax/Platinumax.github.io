@@ -193,3 +193,33 @@ test('malformed catalog, offline timeout and bad credentials are distinguishable
   assert.equal(await new Promise(resolve => api.catalog('network', 1, e => resolve(e.code))), 'timeout');
   assert.equal(await new Promise(resolve => api.signIn('', '', e => resolve(e.code))), 'credentials');
 });
+
+test('logout invalidates pending refresh and permits new sign-ins after network and server errors', () => {
+  const pending = [];
+  const api = filmix.create((spec, done) => pending.push(done), core.makeStorage(null), () => {});
+  const results = [];
+  function start() {
+    api.signIn('fixture', 'fixture-password', error => results.push(error ? error.code : 'ok'));
+    pending.shift()(null, { token: 'challenge-' + results.length });
+  }
+  const success = { accessToken: 'fixture-access', refreshToken: 'fixture-refresh', subscription: { active: false } };
+  start();
+  pending.shift()(null, success);
+  assert.equal(api.profile().subscription, 'Подписка неактивна');
+  api.refresh(error => assert.equal(error.code, 'cancelled'));
+  const stale = pending.shift();
+  api.signOut();
+  start();
+  pending.shift()({ code: 'network' });
+  start();
+  pending.shift()({ code: 'http', status: 500 });
+  start();
+  pending.shift()(null, { accessToken: 'another-access', refreshToken: 'another-refresh' });
+  stale(null, success);
+  assert.equal(api.profile().subscription, 'Подписка не уточнена');
+  assert.equal(api.account(), 'active');
+  api.signOut();
+  start();
+  pending.shift()(null, success);
+  assert.deepEqual(results, ['ok', 'network', 'http', 'ok', 'ok']);
+});
