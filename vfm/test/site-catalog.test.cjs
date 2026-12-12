@@ -7,6 +7,12 @@ test('Filmix.gg catalogue routes keep category, genre and page on the same host'
   assert.deepEqual(catalog.selection({ page: 2, category: 's7', genre: 'web-drama' }), { route: '/seria/drama/pages/2/' });
   assert.equal(catalog.selection({ page: 1, genre: 'web-../unsafe' }), null);
   assert.equal(catalog.selection({ page: 0 }), null);
+  assert.equal(catalog.selection({ page: 1, category: 's0', yearFrom: 2024, yearTo: 2024 }).route, '/film/y2024/');
+  assert.equal(catalog.selection({ page: 1, category: 's0', country: 'c2' }).route, '/film/c2/');
+  const ranked = catalog.selection({ page: 2, category: 's0', country: 'c2', yearFrom: 2024, yearTo: 2024, sort: 'rating-desc' });
+  assert.equal(ranked.route, '/film/c2-y2024/pages/2/');
+  assert.equal(ranked.fields.dledirection, 'desc');
+  assert.equal(catalog.selection({ page: 1, category: 's0', yearFrom: 2025, yearTo: 2024 }), null);
 });
 
 test('Website search gets title results and reads the website pagination callback', async () => {

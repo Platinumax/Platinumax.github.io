@@ -1,0 +1,30 @@
+'use strict';
+
+function profileName(html) {
+  var header = /<header\b[^>]*\bid=["']header["'][^>]*>/i.exec(html);
+  if (!header) { return ''; }
+  var menu = html.slice(header.index, header.index + 30000).split(/<\/header\s*>/i)[0];
+  var link = /\bhref=["'](?:https:\/\/filmix\.gg)?\/profile\/([^/"'?#\s]{1,450})(?:\/|["'])/i.exec(menu);
+  if (!link) { return ''; }
+  try {
+    var name = decodeURIComponent(link[1]);
+    return name.length <= 120 && !/[<>/\\\x00-\x20\x7f?#&]/.test(name) ? name : '';
+  } catch (error) { return ''; }
+}
+
+function profile(html) {
+  var viewer = /\bvar\s+user_data\s*=\s*\{([^{}]{1,2200})\}/.exec(html);
+  var group = /\b(?:var\s+)?dle_group\s*=\s*['"]?(\d{1,3})\b/.exec(html);
+  if (!viewer || !group || Number(group[1]) === 5) { return null; }
+  function flag(name) {
+    var match = new RegExp('\\b' + name + '\\s*:\\s*([01])\\b').exec(viewer[1]);
+    return match ? match[1] === '1' : null;
+  }
+  var pro = flag('is_user_pro');
+  var plus = flag('is_user_pro_plus');
+  var loyal = flag('is_user_loyal');
+  if (pro === null || plus === null || loyal === null) { return null; }
+  return { name: profileName(html), plan: loyal ? 'loyal' : plus ? 'pro_plus' : pro ? 'pro' : 'free', pro: pro, proPlus: plus, loyal: loyal };
+}
+
+module.exports = profile;

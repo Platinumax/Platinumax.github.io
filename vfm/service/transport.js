@@ -5,6 +5,16 @@ var querystring = require('querystring');
 var zlib = require('zlib');
 var origin = 'https://filmix.gg';
 var cookieNames = ['FILMIXNET', 'minotaurs', 'x-a-key', 'alora', 'ishimura', 'dle_user_id', 'dle_password', 'dle_hash', 'remember_me'];
+var cp1251 = 'ЂЃ‚ѓ„…†‡€‰Љ‹ЊЌЋЏђ‘’“”•–—\u0098™љ›њќћџ' +
+  '\u00a0ЎўЈ¤Ґ¦§Ё©Є«¬\u00ad®Ї°±Ііґµ¶·ё№є»јЅѕї' +
+  'АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщъыьэюя';
+
+function decode(body, contentType) {
+  var utf8 = body.toString('utf8');
+  if (utf8.indexOf('\uFFFD') === -1 || !/charset\s*=\s*["']?(?:windows-1251|cp1251)\b/i.test(contentType || '')) { return utf8; }
+  // Filmix serves both encodings, including UTF-8 bodies behind a legacy header.
+  return body.toString('binary').replace(/[\x80-\xff]/g, function (character) { return cp1251.charAt(character.charCodeAt(0) - 128); });
+}
 
 function validCookie(cookie) {
   return cookie && typeof cookie.value === 'string' && cookie.value.length > 0 && cookie.value.length <= 2048 &&
@@ -86,7 +96,7 @@ function request(jar, route, fields, done, page) {
       if (length > 4000000) { finish(new Error('body_limit')); req.abort(); return; }
       chunks.push(chunk);
     });
-    input.on('end', function () { finish(null, res.statusCode, Buffer.concat(chunks).toString('utf8'), res.headers.location); });
+    input.on('end', function () { finish(null, res.statusCode, decode(Buffer.concat(chunks), res.headers['content-type']), res.headers.location); });
   });
   req.on('error', function (error) { finish(error); });
   timer = setTimeout(function () { finish(new Error('timeout')); req.abort(); }, 11000);
@@ -94,4 +104,4 @@ function request(jar, route, fields, done, page) {
   else { req.end(body); }
 }
 
-module.exports = { request: request, cookieJar: cookieJar, authenticated: authenticated, updateCookies: updateCookies };
+module.exports = { request: request, cookieJar: cookieJar, authenticated: authenticated, updateCookies: updateCookies, decode: decode };

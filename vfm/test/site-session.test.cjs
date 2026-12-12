@@ -1,9 +1,32 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { cookieJar, authenticated, updateCookies } = require('../service/transport');
+const { cookieJar, authenticated, updateCookies, decode } = require('../service/transport');
 const createSession = require('../service/session');
+const traceApi = require('../service/trace');
 
 const authCookies = ['dle_user_id=a', 'dle_password=b', 'dle_hash=c'].map(cookie => cookie + '; Path=/; Secure; HttpOnly');
+
+test('Filmix transport decodes both actual encodings of catalogue markup', () => {
+  const windows = Buffer.from('c4e8f1efe5f2f7e5f0', 'hex');
+  assert.equal(decode(windows, 'text/html; charset=windows-1251'), 'Диспетчер');
+  assert.equal(decode(Buffer.from('Диспетчер', 'utf8'), 'text/html; charset=windows-1251'), 'Диспетчер');
+  assert.equal(decode(Buffer.from('AUTHORIZED'), 'text/html; charset=UTF-8'), 'AUTHORIZED');
+});
+
+test('Network trace includes HTTP outcome and excludes private fields, URLs, and raw token values', () => {
+  const trace = traceApi.create('filmix.gg');
+  trace.add('POST', '/engine/ajax/user_auth.php', Date.now(), { login_name: 'fake-name', login_password: 'fake-secret', login: 'submit' }, null, 200, 'AUTHORIZED');
+  trace.add('POST', '/api/movies/player-data?t=1780000000000', Date.now(), { post_id: '123', showfull: 'true' }, null, 200,
+    JSON.stringify({ type: 'success', message: { translations: { video: 'https://cdn.example.test/movie.m3u8?secret=private' } }, cookie: 'fake-cookie' }));
+  trace.add('GET', '/playlist-token.txt?secret=private', Date.now(), null, new Error('timeout'), 0, null);
+  const [timedOut, player, auth] = trace.list();
+  assert.equal(timedOut.error, 'timeout');
+  assert.equal(timedOut.status, 0);
+  assert.match(player.request, /post_id=123/);
+  assert.equal(auth.response, 'AUTHORIZED');
+  assert.match(auth.request, /login_password=\[скрыто\]/);
+  assert.doesNotMatch(JSON.stringify(trace.list()), /fake-name|fake-secret|cdn\.example|private|fake-cookie|playlist-token/);
+});
 
 test('website cookies are restricted to Filmix.gg and expiry and deletion are respected', () => {
   const jar = cookieJar();

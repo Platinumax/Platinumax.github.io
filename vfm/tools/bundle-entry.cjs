@@ -7,7 +7,7 @@ const packageAssets = ['appinfo.json', 'assets/icon.png', 'assets/icon-large.png
 function renderEntry() {
   const readText = name => readFileSync(path.join(source, name), 'utf8');
   const css = readText('style.css');
-  const js = ['core.js', 'filmix.js', 'site-catalog.js', 'site-account.js', 'app.js'].map(readText).join('\n;\n');
+  const js = ['../service/trace.js', 'core.js', 'filmix.js', 'site-catalog.js', 'site-account.js', 'app.js'].map(readText).join('\n;\n');
   if (/<\/script/i.test(js) || /<\/style/i.test(css)) throw new Error('A bundled source contains an HTML closing tag');
   const version = JSON.parse(readText('appinfo.json')).version;
   const hash = require('node:crypto').createHash('sha256');

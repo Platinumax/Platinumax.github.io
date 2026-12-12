@@ -196,6 +196,41 @@ async function main() {
     assert.equal(await evaluate('localStorage.getItem("vfm.session")'), null);
     console.log('PASS Filmix votes, remote scroll, appended page, search, TV Back, Enter and restored session in Chromium 38 with mocked XMLHttpRequest');
 
+    const bridge = `<script>
+      window.PalmServiceBridge = function () {};
+      window.PalmServiceBridge.prototype.call = function (route, raw) {
+        var method = route.split('/').pop();
+        var bridge = this;
+        var reply = { returnValue:true, ok:true, active:true, remembered:true };
+        function card(id, year, score) {
+          return '<article class="shortstory" data-id="' + id + '"><h2 class="name"><a href="https://filmix.gg/film/triller/' + id + '-fixture.html">Карточка ' + id + '</a></h2><span class="item year">' + year + '</span><span class="like"><span class="count">+' + score + '</span><span class="ratePos">400</span><span class="rateNeg">100</span></span></article>';
+        }
+        if (method === 'profile') { reply.profile = { name:'old_engine_login', plan:'free' }; }
+        if (method === 'facets') { reply.choices = { countries:[{id:'2',name:'США'}], translation:[{id:'1',name:'Дублированный'}] }; }
+        if (method === 'catalog') {
+          window.legacyCatalogue = JSON.parse(raw);
+          reply = { returnValue:true, ok:true, cards:card(501,2024,300)+card(502,2024,250)+card(503,2025,350), navigation:'' };
+        }
+        if (method === 'trace') {
+          reply = { returnValue:true, ok:true, entries:[{ at:Date.now(), ms:65, method:'POST', url:'https://filmix.gg/engine/ajax/user_auth.php', status:200,
+            request:'login_password=[скрыто]', response:'AUTHORIZED' }] };
+        }
+        window.setTimeout(function () { if (bridge.onservicecallback) { bridge.onservicecallback(JSON.stringify(reply)); } }, 20);
+      };
+    </script>`;
+    const nativeFixture = fixture('native-bridge', { change: html => html.replace('<script id="vfm-bootstrap">', bridge + '<script id="vfm-bootstrap">') });
+    await open(nativeFixture);
+    await until('document.querySelector("[data-key=nav-account]").textContent.indexOf("old_engine_login · Free") !== -1');
+    await evaluate('document.querySelector("[data-key=cat-s0]").click(); document.querySelector("[data-key=filters]").click();');
+    await until('document.querySelector("[data-key=filter-country]").options.length > 1');
+    await evaluate('document.querySelector("[data-key=release-year]").value="2024"; document.querySelector("[data-key=score-above]").value="250"; document.querySelector("[data-key=apply-filters]").click();');
+    await until('document.querySelectorAll(".tile").length === 1 && !!document.querySelector("[data-key=item-501] .rating-badge")');
+    assert(await evaluate('window.legacyCatalogue.yearFrom === 2024 && window.legacyCatalogue.yearTo === 2024 && window.legacyCatalogue.sort === "rating-desc"'));
+    await evaluate('document.querySelector("[data-key=nav-diagnostics]").click(); document.querySelector("[data-key=open-trace]").click();');
+    await until('document.querySelector(".trace-details").textContent.indexOf("AUTHORIZED") !== -1');
+    assert(await evaluate('/HTTP 200[\\s\\S]*POST https:\\/\\/filmix\\.gg[\\s\\S]*login_password=\\[скрыто\\]/.test(document.querySelector(".trace-details").textContent)'));
+    console.log('PASS login and plan, year plus strict rating threshold, and sanitized request log in Chromium 38 with a mocked native service');
+
     const noScript = fixture('no-script', { change: html => html.replace(/<script id="vfm-bootstrap">[\s\S]*?<\/script>/, '') });
     await open(noScript);
     assert.equal(await evaluate('document.querySelector("#boot-screen h1").innerText'), 'VFM');

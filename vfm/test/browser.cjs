@@ -178,7 +178,14 @@ test('mock catalog, ordinary remote navigation, sign-in errors, live media eleme
   await byKey('watch').click();
   await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0.2);
   assert.match(await page.locator('video').getAttribute('src'), /test-240\.mp4$/);
-  await byKey('forward').click();
+  await byKey('timeline').focus();
+  await key(page, 39);
+  assert.match(await page.locator('.seek-position').textContent(), /Перейти/);
+  assert(await page.locator('video').evaluate(video => video.currentTime < 5));
+  await key(page, 461);
+  assert.equal(await page.locator('.seek-position').textContent(), '');
+  await key(page, 39);
+  await key(page, 13);
   await page.waitForFunction(() => document.querySelector('video')?.currentTime >= 9);
   await key(page, 19);
   await page.waitForFunction(() => document.querySelector('video')?.paused);
@@ -195,6 +202,12 @@ test('mock catalog, ordinary remote navigation, sign-in errors, live media eleme
   await byKey('history-0').click();
   await byKey('resume').waitFor();
   assert.equal(await byKey('season-1').evaluate(node => node.className.includes('active')), true);
+  await byKey('season-0').click();
+  await byKey('episode-0').click();
+  await byKey('quality-1').click();
+  await byKey('watch').click();
+  await byKey('next-episode').click();
+  assert.match(await page.locator('.overlay .meta').first().textContent(), /Сезон 1 · серия 2.*240p/);
   assert.deepEqual(errors, []);
 });
 
@@ -315,10 +328,49 @@ test('Down reveals cards, appends one page at a time and Back restores scroll an
   await byKey('genres').click();
   await byKey('genre-1').click();
   await byKey('genres').waitFor();
-  await byKey('sort').click();
+  await byKey('sort').selectOption('year');
   await byKey('sort').waitFor();
   assert.deepEqual(calls, [1, 2, 3, 3, 4, 5, 1, 1, 1, 1]);
   assert.match(requests.at(-1), /&category=7&genre=1&sort=year$/);
+});
+
+test('website profile, combined rating filter, and sanitized trace through the service bridge', { timeout: 21000 }, async t => {
+  const page = await browserPage(t);
+  await page.route('https://**/*', route => route.abort());
+  await page.addInitScript(() => {
+    window.PalmServiceBridge = function () {};
+    window.PalmServiceBridge.prototype.call = function (path, raw) {
+      const method = path.split('/').pop();
+      const data = JSON.parse(raw);
+      const card = (id, year, signed) => `<article class="shortstory" data-id="${id}"><h2 class="name"><a href="https://filmix.gg/film/triller/${id}-test.html">Карточка ${id}</a></h2><span class="item year">${year}</span><span class="like"><span class="count">+${signed}</span><span class="ratePos">450</span><span class="rateNeg">170</span></span></article>`;
+      let response = { returnValue: true, ok: true, active: true, remembered: true };
+      if (method === 'profile') response.profile = { name: 'fixture_login', plan: 'free' };
+      if (method === 'catalog') {
+        window.lastCatalogue = data;
+        response = { returnValue: true, ok: true, cards: card(401, 2024, 280) + card(402, 2024, 250) + card(403, 2025, 315), navigation: '' };
+      }
+      if (method === 'facets') response = { returnValue: true, ok: true, choices: { countries: [{ id: '2', name: 'США' }], translation: [{ id: '1', name: 'Дублированный' }] } };
+      if (method === 'trace') response = { returnValue: true, ok: true, entries: [{ at: Date.now(), ms: 45, method: 'POST', url: 'https://filmix.gg/engine/ajax/user_auth.php', status: 200, request: 'login_password=[скрыто]', response: 'AUTHORIZED' }] };
+      window.setTimeout(() => this.onservicecallback?.(JSON.stringify(response)), 10);
+    };
+  });
+  const byKey = name => page.locator(`[data-key="${name}"]`);
+  await page.goto(index);
+  await page.getByText('fixture_login', { exact: true }).waitFor();
+  assert.equal(await byKey('nav-account').textContent(), 'fixture_login · Free');
+  await byKey('cat-s0').click();
+  await byKey('filters').click();
+  await byKey('release-year').selectOption('2024');
+  await byKey('score-above').fill('250');
+  await byKey('apply-filters').click();
+  await page.waitForFunction(() => document.querySelectorAll('.tile').length === 1);
+  assert.equal(await byKey('item-401').locator('.rating-badge').textContent(), '+280');
+  assert.match(await byKey('item-401').locator('.tile-votes').textContent(), /450.*170/);
+  assert.deepEqual(await page.evaluate(() => [window.lastCatalogue.yearFrom, window.lastCatalogue.yearTo, window.lastCatalogue.sort]), [2024, 2024, 'rating-desc']);
+  await byKey('nav-diagnostics').click();
+  await byKey('open-trace').click();
+  await page.getByText('AUTHORIZED', { exact: true }).waitFor();
+  assert.match(await page.locator('.trace-details').textContent(), /HTTP 200.*POST https:\/\/filmix\.gg.*login_password=\[скрыто\]/s);
 });
 
 test('startup restores the saved session, retries safely and persists logout', { timeout: 25000 }, async t => {

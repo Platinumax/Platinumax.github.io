@@ -3,31 +3,74 @@
 var transport = require('./transport');
 var categories = { s0: 'film', s7: 'seria', s14: 'mults', s93: 'multser' };
 
+function year(value) {
+  return typeof value === 'number' && value === Math.floor(value) && value >= 1902 && value <= new Date().getUTCFullYear() + 1;
+}
+
 function selection(data) {
   var page = data.page;
   if (typeof page !== 'number' || page !== Math.floor(page) || page < 1 || page > 5000) { return null; }
   var category = Object.prototype.hasOwnProperty.call(categories, data.category) ? categories[data.category] : '';
   var genre = typeof data.genre === 'string' ? /^web-([a-z0-9-]{2,44})$/.exec(data.genre) : null;
   if (data.genre && !genre) { return null; }
+  var minYear = data.yearFrom || 1902;
+  var maxYear = data.yearTo || new Date().getUTCFullYear() + 1;
+  if (!year(minYear) || !year(maxYear) || minYear > maxYear) { return null; }
+  var country = typeof data.country === 'string' && /^c\d{1,4}$/.test(data.country) ? data.country : '';
+  if (data.country && (!country || !category)) { return null; }
   var query = typeof data.query === 'string' ? data.query.trim().slice(0, 100) : '';
-  if (query) { return searchRequest(query, page); }
+  if (query) { return searchRequest(query, page, minYear, maxYear); }
   var suffix = page > 1 ? 'pages/' + page + '/' : '';
   var path = category ? category + '/' : '';
   if (genre) {
     if (!category) { return null; }
     path += genre[1] + '/';
   }
-  return { route: '/' + path + suffix };
+  var facets = [];
+  if (country) { facets.push(country); }
+  if (category && (data.yearFrom || data.yearTo)) {
+    facets.push('y' + minYear);
+    if (minYear !== maxYear) { facets.push('y' + maxYear); }
+  }
+  if (facets.length) {
+    path += facets.join('-') + (!suffix && country && facets.length > 1 ? '' : '/');
+  }
+  var route = '/' + path + suffix;
+  if (category && /^(rating-asc|rating-desc)$/.test(data.sort || '')) {
+    return { route: route, page: route, fields: { dlenewssortby: 'rating', dledirection: data.sort.slice(7),
+      set_new_sort: 'dle_sort_cat', set_direction_sort: 'dle_direction_cat' } };
+  }
+  return { route: route };
 }
 
-function searchRequest(query, page) {
+function facets(send, respond) {
+  var choices = { countries: [], translation: [] };
+  var pending = 2;
+  Object.keys(choices).forEach(function (type) {
+    send(transport.cookieJar(), '/api/v2/category-filters', { type: type, 'fd[s][999]': 'Фильмы' }, function (error, status, body) {
+      if (!error && status === 200) {
+        var data;
+        try { data = JSON.parse(body); } catch (ignore) { data = null; }
+        if (data && typeof data === 'object' && !Array.isArray(data)) {
+          choices[type] = Object.keys(data).filter(function (key) {
+            return /^f\d{1,4}$/.test(key) && typeof data[key] === 'string' && data[key].length > 0 && data[key].length <= 100;
+          }).slice(0, 256).map(function (key) { return { id: key.slice(1), name: data[key] }; });
+        }
+      }
+      pending -= 1;
+      if (!pending) { respond({ ok: !!(choices.countries.length || choices.translation.length), code: 'response', choices: choices }); }
+    }, '/film/');
+  });
+}
+
+function searchRequest(query, page, minYear, maxYear) {
   if (query.length < 2) { return { shortQuery: true }; }
   return {
     route: '/engine/ajax/sphinx_search.php',
     page: '/search/' + encodeURIComponent(query),
     search: true,
     fields: { scf: 'fx', story: query, search_start: String(page === 1 ? 0 : page), do: 'search', subaction: 'search',
-      simple: '1', years_ot: '1902', years_do: String(new Date().getUTCFullYear() + 1) }
+      simple: '1', years_ot: String(minYear), years_do: String(maxYear) }
   };
 }
 
@@ -65,4 +108,4 @@ function load(send, data, respond) {
   }, request.page);
 }
 
-module.exports = { selection: selection, extract: extract, load: load };
+module.exports = { selection: selection, extract: extract, load: load, facets: facets };

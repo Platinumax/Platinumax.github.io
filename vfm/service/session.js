@@ -3,6 +3,7 @@
 var transport = require('./transport');
 var player = require('./player');
 var catalog = require('./catalog');
+var readProfile = require('./account');
 
 function create(send, store) {
   var jar = transport.cookieJar(store.read());
@@ -71,6 +72,19 @@ function create(send, store) {
     signIn: signIn,
     catalog: function (data, respond) {
       catalog.load(send, data, respond);
+    },
+    facets: function (data, respond) { catalog.facets(send, respond); },
+    profile: function (data, respond) {
+      if (!active || !transport.authenticated(jar)) { respond(report(false, 'signin')); return; }
+      var viewed = jar;
+      send(transport.cookieJar(viewed), '/film/', null, function (error, status, body) {
+        if (viewed !== jar || !active) { respond(report(false, 'signin')); return; }
+        if (error || status !== 200) { respond(report(false, error ? 'network' : 'http', status)); return; }
+        var profile = readProfile(body);
+        var result = report(!!profile, profile ? '' : 'response', status);
+        if (profile) { result.profile = profile; }
+        respond(result);
+      });
     },
     videos: function (data, respond) {
       if (busy) { respond(report(false, 'busy')); return; }

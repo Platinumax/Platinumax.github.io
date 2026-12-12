@@ -1,6 +1,16 @@
 (function (window, core) {
   'use strict';
 
+  function matches(item, filters) {
+    if (filters.query && (filters.category && item.section !== filters.category || filters.genre &&
+        !item.genreOptions.some(function (genre) { return genre.id === filters.genre; }))) { return false; }
+    if (filters.yearFrom && item.year < filters.yearFrom || filters.yearTo && (!item.year || item.year > filters.yearTo)) { return false; }
+    if (filters.qualityMin && item.releaseQuality < filters.qualityMin) { return false; }
+    if (filters.translation && (item.translation || '').toLowerCase().indexOf(filters.translation.toLowerCase()) === -1) { return false; }
+    if (typeof filters.scoreAbove !== 'number') { return true; }
+    return !!item.votes && item.votes.signed > filters.scoreAbove;
+  }
+
   function parse(batch, page, filters) {
     var template = document.createElement('template');
     template.innerHTML = batch.cards + batch.navigation;
@@ -27,6 +37,15 @@
       });
       if (!item || !item.page || seen[item.id]) { return; }
       seen[item.id] = true;
+      var signed = field('.like .count').replace('−', '-');
+      var likes = field('.ratePos');
+      var dislikes = field('.rateNeg');
+      if (/^[+-]?\d{1,10}$/.test(signed) && /^\d{1,10}$/.test(likes) && /^\d{1,10}$/.test(dislikes)) {
+        item.votes = { signed: Number(signed), likes: Number(likes), dislikes: Number(dislikes) };
+      }
+      item.translation = field('.item.translate .item-content').slice(0, 100);
+      var quality = /\b(2160|1080|720|480)(?:[pр]|\b)/i.exec(field('.quality'));
+      item.releaseQuality = quality ? Number(quality[1]) : 0;
       Array.prototype.forEach.call(article.querySelectorAll('.item.category a[href]'), function (genre) {
         var uri = absolute(genre.getAttribute('href'));
         var slug = /^https:\/\/filmix\.gg\/(?:film|seria|mults|multser)\/([a-z0-9-]{2,44})\/?$/i.exec(uri);
@@ -45,24 +64,23 @@
         (anchor.getAttribute('rel') || '').toLowerCase() === 'next';
     });
     if (!items.length && !batch.empty) { return null; }
-    return {
-      items: items.filter(function (item) {
-        return !filters.query || (!filters.category || item.section === filters.category) && (!filters.genre ||
-          item.genreOptions.some(function (genre) { return genre.id === filters.genre; }));
-      }),
-      next: next || batch.next === true
-    };
+    return { items: items, next: next || batch.next === true };
   }
 
   function create(call, mobile, storage) {
     return function (query, page, done, filters) {
       filters = filters || {};
-      var data = { query: query, page: page, category: filters.category || '', genre: filters.genre || '' };
-      if (filters.sort === 'year' || (data.genre && !/^web-/.test(data.genre))) {
+      var data = { query: query, page: page, category: filters.category || '', genre: filters.genre || '',
+        yearFrom: filters.yearFrom, yearTo: filters.yearTo, country: filters.country, sort: filters.sort,
+        qualityMin: filters.qualityMin, translation: filters.translation, scoreAbove: filters.scoreAbove };
+      var restricted = data.yearFrom || data.yearTo || data.country || data.qualityMin || data.translation ||
+        typeof data.scoreAbove === 'number' || /^rating-/.test(data.sort || '');
+      if (!restricted && (filters.sort === 'year' || (data.genre && !/^web-/.test(data.genre)))) {
         mobile(query, page, done, filters); return;
       }
-      var key = page === 1 && !query && !data.genre ? 'catalog-' + (data.category || 'all') : '';
+      var key = page === 1 && !query && !data.genre && !restricted ? 'catalog-' + (data.category || 'all') : '';
       function fallback(siteError) {
+        if (restricted) { done(siteError); return; }
         mobile(query, page, function (error, result) {
           if (!error) { done(null, result); return; }
           var saved = key && storage.get(key, null);
@@ -78,6 +96,7 @@
         var result;
         try { result = parse(batch, page, data); } catch (ignore) { result = null; }
         if (!result) { fallback({ code: 'response' }); return; }
+        result.items = result.items.filter(function (item) { return matches(item, data); });
         if (key && result.items.length) { storage.set(key, result); }
         done(null, result);
       });

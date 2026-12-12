@@ -1,12 +1,13 @@
 /* Filmix TV HTTPS adapter. Routes and wire contracts are listed in RESEARCH.md. */
 (function (root, factory) {
   'use strict';
-  if (typeof module === 'object' && module.exports) { module.exports = factory(require('./core')); }
-  else { root.VFMFilmix = factory(root.VFMCore); }
-}(this, function (core) {
+  if (typeof module === 'object' && module.exports) { module.exports = factory(require('./core'), require('../service/trace')); }
+  else { root.VFMFilmix = factory(root.VFMCore, root.VFMTrace); }
+}(this, function (core, traceApi) {
   'use strict';
 
   var base = core.origin + '/api-fx';
+  var trace = traceApi.create('api.filmix.tv');
 
   function failure(code, status) { return { code: code, status: status || 0 }; }
 
@@ -40,6 +41,7 @@
 
   var sequence = 0;
   function xhrTransport(spec, callback) {
+    var started = Date.now();
     var headers = { Accept: 'application/json' };
     Object.keys(spec.headers || {}).forEach(function (name) { headers[name] = spec.headers[name]; });
     // Avoid replaying cached rotated sessions on legacy WebKit.
@@ -48,6 +50,7 @@
       path += (path.indexOf('?') < 0 ? '?' : '&') + '_=' + Date.now() + '-' + (++sequence);
     }
     requestText(base + path, spec.method, headers, spec.body, 12000, function (error, body, status) {
+      trace.add(spec.method, '/api-fx' + path, started, spec.body, error, status || error && error.status, body);
       if (error) {
         if (error.status === 400 && spec.path.indexOf('/refresh?') === 0 && rejectsSession(body)) {
           error = failure('signin', 400);
@@ -192,6 +195,7 @@
 
     return {
       diagnostic: function () { return diagnostic; },
+      traces: function (done) { done(trace.list()); },
       account: function () { return access ? 'active' : pendingRefresh ? 'restoring' : session ? 'saved' : 'guest'; },
       profile: function () {
         return { name: session && typeof session.login === 'string' && session.login || 'Filmix',

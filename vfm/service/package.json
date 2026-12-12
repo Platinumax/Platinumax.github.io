@@ -1,6 +1,6 @@
 {
   "name": "io.github.platinumax.vfm.session",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "private": true,
   "main": "service.js"
 }
