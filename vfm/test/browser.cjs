@@ -13,14 +13,73 @@ const catalog = { status: 'ok', page: 1, has_next_page: false, items: [{
   url: 'https://filmix.fm/seria/drama/17-test.html', genres: [{ id: 1, name: 'Драмы' }]
 }] };
 
-async function browserPage(t) {
+async function browserPage(t, options = {}) {
   if (target) assert(existsSync(target), 'Set VFM_BROWSER_PATH to a Chromium executable');
   const browser = await chromium.launch(target ? { executablePath: target, headless: true } : { headless: true });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, ...options });
   page.setDefaultTimeout(10000);
   return page;
 }
+
+test('static startup wordmark remains visible when JavaScript is disabled', { timeout: 20000 }, async t => {
+  const page = await browserPage(t, { javaScriptEnabled: false });
+  await page.goto(index);
+  assert.equal(await page.locator('#boot-screen h1').innerText(), 'VFM');
+  assert(await page.locator('#boot-screen').isVisible());
+  assert.match(await page.locator('#boot-status').innerText(), /Ожидаем JavaScript/);
+  assert.equal(await page.locator('#shell').isVisible(), false);
+});
+
+test('failure to load a local script leaves a visible startup report', { timeout: 20000 }, async t => {
+  const page = await browserPage(t);
+  await page.route('**/core.js', route => route.abort());
+  await page.goto(index);
+  await page.getByText('Не загружен core.js').waitFor();
+  assert(await page.locator('#boot-screen h1').isVisible());
+  assert.match(await page.locator('#boot-events').innerText(), /core\.js · ошибка загрузки/);
+});
+
+test('a startup JavaScript exception is logged without exposing raw error text', { timeout: 20000 }, async t => {
+  const page = await browserPage(t);
+  await page.route('**/app.js', route => route.fulfill({ contentType: 'application/javascript', body: 'throw new TypeError("fixture-secret");' }));
+  await page.goto(index);
+  await page.getByText('Скрипты загружены, первый экран не отрисован').waitFor();
+  const report = await page.locator('#boot-events').innerText();
+  assert.match(report, /TypeError/);
+  assert.doesNotMatch(report, /fixture-secret/);
+});
+
+test('missing stylesheet does not hide the static report or navigation', { timeout: 20000 }, async t => {
+  const page = await browserPage(t);
+  await page.route('**/style.css', route => route.abort());
+  await page.route('https://api.filmix.tv/**', route => route.abort());
+  await page.goto(index);
+  await page.locator('[data-key="nav-diagnostics"]').waitFor();
+  assert(await page.locator('#boot-screen h1').isVisible());
+  await page.getByText('Таблица стилей недоступна.', { exact: false }).waitFor();
+  assert.match(await page.locator('#boot-events').innerText(), /style\.css · ошибка загрузки/);
+});
+
+test('navigation and live diagnostics work while Filmix is pending and after HTTP failure', { timeout: 20000 }, async t => {
+  const page = await browserPage(t);
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route('https://api.filmix.tv/**', async route => {
+    await pending;
+    await route.fulfill({ status: 503, headers: { 'access-control-allow-origin': 'null' }, json: { status: 'error' } });
+  });
+  try {
+    await page.goto(index);
+    await page.getByText('Загрузка…').waitFor();
+    await page.locator('[data-key="nav-diagnostics"]').click();
+    assert.match(await page.locator('#diagnostic-events').innerText(), /Запрос отправляется/);
+    assert.match(await page.locator('#diagnostic-events').innerText(), /Первый экран отрисован/);
+    release();
+    await page.locator('#diagnostic-events').getByText('HTTP 503', { exact: false }).waitFor();
+    assert(await page.locator('[data-key="nav-diagnostics"]').isVisible());
+  } finally { release(); }
+});
 
 async function key(page, code) {
   await page.evaluate(value => {

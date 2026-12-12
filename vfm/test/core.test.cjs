@@ -13,13 +13,29 @@ const movie = {
 };
 const file = quality => ({ quality, url: `https://example.test/example-${quality}.m3u8`, proPlus: quality > 720 });
 
-test('all runtime scripts parse as ECMAScript 5', () => {
-  for (const name of ['core.js', 'filmix.js', 'app.js']) {
-    const source = readFileSync(path.resolve(__dirname, '../app', name), 'utf8');
-    acorn.parse(source, { ecmaVersion: 5, sourceType: 'script' });
+test('runtime scripts parse as ES5 without strict-mode block declarations rejected by Chromium 38', () => {
+  const runtime = ['core.js', 'filmix.js', 'app.js'].map(name => [name, readFileSync(path.resolve(__dirname, '../app', name), 'utf8')]);
+  const entry = readFileSync(path.resolve(__dirname, '../app/index.html'), 'utf8');
+  runtime.push(['index.html', /<script id="vfm-bootstrap">([\s\S]*?)<\/script>/.exec(entry)[1]]);
+  for (const [name, source] of runtime) {
+    const ast = acorn.parse(source, { ecmaVersion: 5, sourceType: 'script', locations: true });
+    checkDeclarations(ast, null, null, name);
     assert.doesNotMatch(source, /\b(?:fetch|Promise|URLSearchParams|IntersectionObserver|Object\.assign|Array\.from)\s*\(/);
   }
 });
+
+function checkDeclarations(node, parent, grandparent, file) {
+  if (!node || typeof node.type !== 'string') return;
+  if (node.type === 'FunctionDeclaration') {
+    const allowed = parent.type === 'Program' || (parent.type === 'BlockStatement' && grandparent &&
+      /^(FunctionDeclaration|FunctionExpression)$/.test(grandparent.type) && grandparent.body === parent);
+    assert(allowed, `${file}:${node.loc.start.line} has a function declaration inside a control-flow block`);
+  }
+  for (const child of Object.values(node)) {
+    if (Array.isArray(child)) child.forEach(value => checkDeclarations(value, node, parent, file));
+    else checkDeclarations(child, node, parent, file);
+  }
+}
 
 test('Filmix TV record uses current field names, genre shape and canonical synopsis path', () => {
   assert.deepEqual(core.card(movie), { id: 7, title: 'Пример', original: 'Example', year: 2026, section: 's0',

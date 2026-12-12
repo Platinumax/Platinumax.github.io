@@ -15,17 +15,17 @@
       "fullDescriptionUrl": "description.html",
       "manifest": {
         "id": "io.github.platinumax.vfm",
-        "version": "0.1.0",
+        "version": "0.1.1",
         "type": "web",
         "title": "VFM",
         "appDescription": "Vlas Filmix для LG webOS",
         "iconUri": "https://raw.githubusercontent.com/Platinumax/Platinumax.github.io/main/vfm/app/assets/icon-large.png",
         "sourceUrl": "https://github.com/Platinumax/Platinumax.github.io/tree/main/vfm",
-        "ipkUrl": "releases/io.github.platinumax.vfm_0.1.0_all.ipk",
+        "ipkUrl": "releases/io.github.platinumax.vfm_0.1.1_all.ipk",
         "ipkHash": {
-          "sha256": "7c1244d0bfd64bbbae1070396e6097b2b3ce584641a4470e7810ae9cbf622acb"
+          "sha256": "debd8dad88d5dcc97b8dad3146e9580f1bc3ffe886a92e80c589e7a3189d3bd2"
         },
-        "ipkSize": 2214048
+        "ipkSize": 2219772
       }
     }
   ]

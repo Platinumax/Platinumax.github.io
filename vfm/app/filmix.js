@@ -10,24 +10,42 @@
 
   function failure(code, status) { return { code: code, status: status || 0 }; }
 
+  function requestText(url, method, headers, body, timeout, callback) {
+    try {
+      var xhr = new XMLHttpRequest();
+      xhr.open(method, url, true);
+      xhr.timeout = timeout;
+      Object.keys(headers).forEach(function (name) { xhr.setRequestHeader(name, headers[name]); });
+      xhr.onerror = function () { callback(failure('network')); };
+      xhr.ontimeout = function () { callback(failure('timeout')); };
+      xhr.onload = function () {
+        if (!xhr.status) { callback(failure('network')); return; }
+        if (xhr.status < 200 || xhr.status >= 300) { callback(failure('http', xhr.status)); return; }
+        callback(null, xhr.responseText, xhr.status);
+      };
+      xhr.send(body || null);
+    } catch (error) { callback(failure('network')); }
+  }
+
   function xhrTransport(spec, callback) {
-    var xhr = new XMLHttpRequest();
-    xhr.open(spec.method, base + spec.path, true);
-    xhr.timeout = 12000;
-    xhr.setRequestHeader('Accept', 'application/json');
-    Object.keys(spec.headers || {}).forEach(function (name) { xhr.setRequestHeader(name, spec.headers[name]); });
-    xhr.onerror = function () { callback(failure('network')); };
-    xhr.ontimeout = function () { callback(failure('timeout')); };
-    xhr.onload = function () {
-      if (xhr.status < 200 || xhr.status >= 300) { callback(failure('http', xhr.status)); return; }
-      if (!xhr.responseText || xhr.responseText.length > 2000000) { callback(failure('response', xhr.status)); return; }
+    var headers = { Accept: 'application/json' };
+    Object.keys(spec.headers || {}).forEach(function (name) { headers[name] = spec.headers[name]; });
+    requestText(base + spec.path, spec.method, headers, spec.body, 12000, function (error, body, status) {
+      if (error) { callback(error); return; }
+      if (!body || body.length > 2000000) { callback(failure('response', status)); return; }
       var data;
-      try { data = JSON.parse(xhr.responseText); }
-      catch (error) { callback(failure('response', xhr.status)); return; }
-      callback(null, data);
-    };
-    try { xhr.send(spec.body || null); }
-    catch (error) { callback(failure('network')); }
+      try { data = JSON.parse(body); }
+      catch (error) { callback(failure('response', status)); return; }
+      callback(null, data, status);
+    });
+  }
+
+  function networkResult(error, status) {
+    if (!error) { return status ? 'HTTP ' + status : 'HTTPS OK'; }
+    if (error.code === 'response') { return 'Некорректный ответ' + (error.status ? ' · HTTP ' + error.status : ''); }
+    if (error.status) { return 'HTTP ' + error.status; }
+    if (error.code === 'timeout') { return 'Тайм-аут'; }
+    return 'Запрос недоступен · сеть, TLS или CORS';
   }
 
   function hasSecret(value) { return typeof value === 'string' && value.length > 0 && value.length <= 8192; }
@@ -41,8 +59,10 @@
     var pendingRefresh = null;
 
     function request(label, spec, done) {
-      transport(spec, function (error, data) {
-        log(label, error ? (error.status ? 'HTTP ' + error.status : error.code) : 'HTTPS OK');
+      var started = Date.now();
+      log(label, 'Запрос отправляется · api.filmix.tv');
+      transport(spec, function (error, data, status) {
+        log(label, networkResult(error, status) + ' · ' + (Date.now() - started) + ' мс');
         done(error, data);
       });
     }
@@ -146,16 +166,13 @@
     }).replace(/\s+/g, ' ').trim().slice(0, 2200);
   }
 
-  function synopsis(url, done) {
+  function synopsis(url, done, log) {
     if (!/^https:\/\/filmix\.gg\/(?:film|seria|mults|multser)\/[a-z0-9_/-]+\.html$/i.test(url)) { done(''); return; }
-    var xhr = new XMLHttpRequest();
-    xhr.open('GET', url, true);
-    xhr.timeout = 7000;
-    xhr.onerror = xhr.ontimeout = function () { done(''); };
-    xhr.onload = function () {
-      done(xhr.status === 200 && xhr.responseText.length <= 1200000 ? synopsisText(xhr.responseText) : '');
-    };
-    try { xhr.send(null); } catch (error) { done(''); }
+    if (log) { log('Описание', 'Запрос отправляется · filmix.gg'); }
+    requestText(url, 'GET', {}, null, 7000, function (error, body, status) {
+      if (log) { log('Описание', networkResult(error, status)); }
+      done(!error && body && body.length <= 1200000 ? synopsisText(body) : '');
+    });
   }
 
   return { create: create, transport: xhrTransport, synopsis: synopsis, synopsisText: synopsisText };

@@ -5,9 +5,9 @@
   var topbar = document.getElementById('topbar');
   var footer = document.getElementById('footer');
   var shell = document.getElementById('shell');
+  var boot = window.VFMStart;
   var storage;
   try { storage = core.makeStorage(window.localStorage); } catch (error) { storage = core.makeStorage(null); }
-  var events = [];
   var api = filmix.create(filmix.transport, storage, log);
   var view = { name: 'catalog', page: 1, category: '', genre: '', query: '' };
   var stack = [];
@@ -37,8 +37,7 @@
   }
 
   function log(section, message) {
-    events.unshift({ time: new Date().toLocaleTimeString(), text: section + ' · ' + message });
-    if (events.length > 20) { events.pop(); }
+    boot.log(section, message);
   }
 
   function message(error) {
@@ -69,7 +68,8 @@
 
   function focusables(scope) {
     return Array.prototype.filter.call(scope.querySelectorAll('[data-key]'), function (node) {
-      return !node.disabled && node.getBoundingClientRect().width > 0 && node.getBoundingClientRect().height > 0;
+      var bounds = node.getBoundingClientRect();
+      return !node.disabled && bounds.right > bounds.left && bounds.bottom > bounds.top;
     });
   }
 
@@ -162,19 +162,19 @@
       input.type = 'search'; input.value = current.query; input.maxLength = 100;
       input.setAttribute('data-key', 'search-field'); input.setAttribute('aria-label', 'Название фильма или сериала');
       input.placeholder = 'Название фильма или сериала';
-      function submit(event) {
+      var submit = function (event) {
         if (event) { event.preventDefault(); }
         var query = input.value.trim();
         if (!query) { input.focus(); return; }
         current.query = query; current.page = 1; current.genre = ''; current.category = ''; catalogLoad();
-      }
+      };
       button(form, 'search-submit', 'Найти', submit, 'button primary').type = 'submit';
       form.addEventListener('submit', submit);
       if (!current.query) { return; }
     }
 
     if (!current.loading && !current.result && !current.error) {
-      window.setTimeout(function () { if (view === current && !current.loading && !current.result && !current.error) { catalogLoad(); } }, 0);
+      window.setTimeout(function () { if (view === current && !current.loading && !current.result && !current.error) { catalogLoad(); } }, 50);
     }
     if (current.error) {
       notice(screen, message(current.error), true);
@@ -290,7 +290,7 @@
       filmix.synopsis(item.page, function (value) {
         current.description = value;
         if (value && view === current) { render(focusKey()); }
-      });
+      }, log);
     }
     if (item.example && !current.tracks) { current.tracks = demoTracks(item); }
     if (!current.tracks && !current.waiting && !current.error) {
@@ -384,6 +384,7 @@
   }
 
   function showDiagnostics() {
+    document.getElementById('boot-alert').setAttribute('hidden', 'hidden');
     title('Диагностика', 'Проверка соединения с Filmix и воспроизведения на телевизоре.');
     var row = el('div', 'row', null, screen);
     var test = button(row, 'test-network', view.waiting ? 'Проверка…' : 'Проверить Filmix', function () {
@@ -397,11 +398,21 @@
     button(row, 'test-player', 'Проверить плеер', function () { enter({ name: 'examples' }); });
     if (view.result) { notice(screen, view.result); }
     var probe = document.createElement('video');
-    var mp4 = probe.canPlayType('video/mp4; codecs="avc1.42E01E, mp4a.40.2"');
-    var hls = probe.canPlayType('application/vnd.apple.mpegurl') || probe.canPlayType('application/x-mpegURL');
+    var mp4 = typeof probe.canPlayType === 'function' ? probe.canPlayType('video/mp4; codecs="avc1.42E01E, mp4a.40.2"') : '';
+    var hls = typeof probe.canPlayType === 'function' ?
+      (probe.canPlayType('application/vnd.apple.mpegurl') || probe.canPlayType('application/x-mpegURL')) : '';
     el('p', 'caption', 'Возможности движка · MP4 H.264/AAC: ' + (mp4 || 'нет ответа') + ' · HLS: ' + (hls || 'нет ответа'), screen);
     el('p', 'meta', window.navigator.userAgent, screen);
     var entries = el('ul', 'events', null, screen);
+    entries.id = 'diagnostic-events';
+    refreshDiagnostics();
+  }
+
+  function refreshDiagnostics() {
+    var entries = document.getElementById('diagnostic-events');
+    if (!entries) { return; }
+    entries.textContent = '';
+    var events = boot.events();
     if (!events.length) { el('li', '', 'Событий пока нет.', entries); }
     events.forEach(function (entry) { el('li', '', entry.time + ' · ' + entry.text, entries); });
   }
@@ -586,7 +597,7 @@
 
   function rectangle(element) {
     var r = element.getBoundingClientRect();
-    return { element: element, x: r.left + r.width / 2, y: r.top + r.height / 2,
+    return { element: element, x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2,
       left: r.left, right: r.right, top: r.top, bottom: r.bottom };
   }
 
@@ -625,8 +636,12 @@
     if (document.hidden && activePlayer) { activePlayer.video.pause(); savePosition(activePlayer, activePlayer.ended); }
   });
   window.addEventListener('popstate', function () {
-    window.history.pushState({ vfm: true }, ''); back();
+    try { window.history.pushState({ vfm: true }, ''); } catch (error) { /* The remote Back key still works. */ }
+    back();
   });
-  try { window.history.replaceState({ vfm: true }, ''); window.history.pushState({ vfm: true }, ''); } catch (error) { /* Key 461 remains available. */ }
+  try { window.history.replaceState({ vfm: true }, ''); window.history.pushState({ vfm: true }, ''); } catch (error) { log('Запуск', 'History API недоступен. Используется клавиша Back.'); }
+  boot.refresh = refreshDiagnostics;
   render();
+  boot.ready();
+  ensureFocus('cat-all');
 }(window, document, window.VFMCore, window.VFMFilmix));

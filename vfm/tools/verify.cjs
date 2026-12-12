@@ -4,6 +4,7 @@ const { spawnSync } = require('node:child_process');
 const { readFileSync, statSync } = require('node:fs');
 const path = require('node:path');
 const { gunzipSync } = require('node:zlib');
+const acorn = require('acorn');
 
 const root = path.resolve(__dirname, '..');
 const base = new URL('https://platinumax.github.io/vfm/');
@@ -67,7 +68,16 @@ for (let offset = 0; offset + 512 <= bundle.length;) {
 const prefix = `usr/palm/applications/${app.id}/`;
 for (const file of ['appinfo.json', 'index.html', 'style.css', 'core.js', 'filmix.js', 'app.js',
   'assets/icon.png', 'assets/icon-large.png', 'assets/test-240.mp4', 'assets/test-360.mp4']) {
-  assert(contents.get(prefix + file)?.length, `Missing inside IPK: ${file}`);
-  if (file.endsWith('.js')) require('acorn').parse(contents.get(prefix + file).toString(), { ecmaVersion: 5 });
+  const packaged = contents.get(prefix + file);
+  assert(packaged?.length, `Missing inside IPK: ${file}`);
+  assert(packaged.equals(readFileSync(path.join(root, 'app', file))), `Packaged asset differs from source: ${file}`);
+  if (file.endsWith('.js')) acorn.parse(packaged.toString(), { ecmaVersion: 5 });
 }
+const packagedMetadata = JSON.parse(contents.get(`${prefix}appinfo.json`).toString());
+assert.deepEqual(packagedMetadata, app);
+const entryPoint = contents.get(prefix + packagedMetadata.main).toString();
+const bootstrap = /<script id="vfm-bootstrap">([\s\S]*?)<\/script>/.exec(entryPoint);
+assert(bootstrap, 'Expected standalone startup script in the packaged entry point');
+acorn.parse(bootstrap[1], { ecmaVersion: 5 });
+assert(entryPoint.includes('<h1>VFM</h1>'), 'Expected a static VFM wordmark');
 console.log(`IPK structure, application metadata, catalog and SHA‑256 verified for ${app.id} ${app.version}`);

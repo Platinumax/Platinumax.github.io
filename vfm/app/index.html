@@ -3,18 +3,166 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https:; media-src 'self' https:; connect-src https://api.filmix.tv https://filmix.gg; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>VFM — Vlas Filmix</title>
-  <link rel="stylesheet" href="style.css">
+  <style>
+    html, body { margin: 0; background: #10121b; color: #f7f3eb; font-family: Arial, sans-serif; }
+    [hidden] { display: none !important; }
+    #boot-screen { margin: 22px 5%; padding: 18px 24px; border: 2px solid #a78c76; background: #282638; }
+    #boot-screen h1 { color: #ffd298; margin: 0; font-size: 46px; }
+    #boot-screen p, #boot-screen li { margin: 5px 0; font-size: 20px; }
+    #boot-screen ol { margin: 8px 0; max-height: 210px; overflow: auto; }
+    #boot-logo { float: right; width: 80px; height: 80px; }
+    #boot-alert { position: fixed; left: 4%; right: 4%; bottom: 12px; z-index: 999; padding: 10px; color: #fff0cc; background: #3e2638; }
+  </style>
+  <!-- The local boot screen and collector also diagnose failures in the resources governed by CSP. -->
+  <script id="vfm-bootstrap">
+    (function (window, document) {
+      'use strict';
+
+      var entries = [];
+      var status;
+      var timeline;
+      var alert;
+      var panel;
+      var stylesheet = 'loading';
+      var interfaceReady = false;
+      var loadingScript = '';
+
+      function log(section, message) {
+        var text = section + ' · ' + message;
+        if (entries.length && entries[0].text === text) { return; }
+        entries.unshift({ time: new Date().toLocaleTimeString(), text: text });
+        if (entries.length > 32) { entries.pop(); }
+        if (panel && !panel.hasAttribute('hidden')) {
+          var item = document.createElement('li');
+          item.textContent = text;
+          timeline.insertBefore(item, timeline.firstChild);
+          if (timeline.children.length > 12) { timeline.removeChild(timeline.lastChild); }
+        }
+        if (typeof window.VFMStart.refresh === 'function') { window.VFMStart.refresh(); }
+      }
+
+      function showFailure(message) {
+        if (interfaceReady) {
+          alert.textContent = message + '. Подробности в разделе «Диагностика».';
+          alert.removeAttribute('hidden');
+        } else if (status) { status.textContent = message; }
+      }
+
+      function hideBootWhenReady() {
+        if (stylesheet === 'ready' && interfaceReady) { panel.setAttribute('hidden', 'hidden'); }
+      }
+
+      window.VFMStart = {
+        log: log,
+        events: function () { return entries.slice(); },
+        ready: function () {
+          log('Запуск', 'Первый экран отрисован. Запросы Filmix выполняются отдельно.');
+          interfaceReady = true;
+          document.getElementById('shell').removeAttribute('hidden');
+          if (stylesheet === 'ready') { hideBootWhenReady(); }
+          else if (stylesheet === 'loading') { status.textContent = 'Интерфейс открыт, ожидаем таблицу стилей.'; }
+        }
+      };
+
+      window.addEventListener('error', function (event) {
+        if (event.target && event.target.tagName === 'IMG' && event.target.id !== 'boot-logo') {
+          log('Ресурс', 'Не удалось загрузить изображение');
+          return;
+        }
+        if (!event.message) { return; }
+        var name = /\b(TypeError|ReferenceError|SyntaxError|RangeError|SecurityError|Error)\b/.exec(
+          event.error && event.error.name || event.message);
+        var source = /(?:^|\/)(core\.js|filmix\.js|app\.js|index\.html)$/.exec(event.filename || '');
+        var location = source ? source[1] + ':' + (event.lineno || 0) : loadingScript;
+        var detail = (name ? name[1] : 'Ошибка выполнения') + (location ? ' · ' + location : '');
+        log('JavaScript', detail);
+        showFailure('Ошибка JavaScript');
+      }, true);
+
+      document.addEventListener('securitypolicyviolation', function (event) {
+        var directive = /^(script-src|style-src|img-src|media-src|connect-src)/.exec(event.effectiveDirective || '');
+        log('Политика загрузки', directive ? directive[1] : 'Ресурс заблокирован');
+      });
+
+      function loadResource(node, label, start, done) {
+        var finished = false;
+        var timer = window.setTimeout(function () { finish(false, 'тайм-аут'); }, 5000);
+        function finish(ok, result) {
+          if (finished) { return; }
+          finished = true;
+          window.clearTimeout(timer);
+          log('Ресурс', label + ' · ' + result);
+          done(ok);
+        }
+        node.onload = function () { finish(true, 'загружен'); };
+        node.onerror = function () { finish(false, 'ошибка загрузки'); };
+        log('Ресурс', label + ' · загрузка');
+        try { start(); } catch (error) { finish(false, 'ошибка запуска загрузки'); }
+      }
+
+      document.addEventListener('DOMContentLoaded', function () {
+        panel = document.getElementById('boot-screen');
+        status = document.getElementById('boot-status');
+        timeline = document.getElementById('boot-events');
+        alert = document.getElementById('boot-alert');
+        status.textContent = 'HTML открыт, запускаем VFM.';
+        log('Запуск', 'HTML готов · JavaScript запущен · ' + window.location.protocol);
+
+        var logo = document.getElementById('boot-logo');
+        if (logo.complete) { log('Ресурс', 'assets/icon.png · ' + (logo.naturalWidth ? 'загружен' : 'ошибка загрузки')); }
+        else { loadResource(logo, 'assets/icon.png', function () {}, function () {}); }
+
+        var css = document.createElement('link');
+        css.rel = 'stylesheet';
+        css.href = 'style.css';
+        loadResource(css, 'style.css', function () { document.head.appendChild(css); }, function (ok) {
+          stylesheet = ok ? 'ready' : 'failed';
+          if (ok) { hideBootWhenReady(); }
+          else { status.textContent = 'Таблица стилей недоступна. Подробности ниже.'; }
+        });
+
+        var scripts = [['core.js', 'VFMCore'], ['filmix.js', 'VFMFilmix'], ['app.js', '']];
+        function next(index) {
+          if (index === scripts.length) {
+            if (!interfaceReady) { showFailure('Скрипты загружены, первый экран не отрисован'); }
+            return;
+          }
+          var entry = scripts[index];
+          loadingScript = entry[0];
+          var script = document.createElement('script');
+          script.src = entry[0];
+          loadResource(script, entry[0], function () { document.head.appendChild(script); }, function (ok) {
+            loadingScript = '';
+            if (!ok) { showFailure('Не загружен ' + entry[0]); return; }
+            if (entry[1] && !window[entry[1]]) {
+              log('JavaScript', entry[0] + ' · модуль не инициализирован');
+              showFailure('Не запустился ' + entry[0]);
+              return;
+            }
+            next(index + 1);
+          });
+        }
+        next(0);
+      });
+    }(window, document));
+  </script>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https:; media-src 'self' https:; connect-src https://api.filmix.tv https://filmix.gg; object-src 'none'; base-uri 'none'; form-action 'none'">
 </head>
 <body>
-  <div id="shell">
+  <section id="boot-screen" aria-label="Запуск VFM">
+    <img id="boot-logo" src="assets/icon.png" alt="">
+    <h1>VFM</h1>
+    <p>Vlas Filmix · 0.1.1</p>
+    <p id="boot-status" role="status">Стартовая страница открыта. Ожидаем JavaScript.</p>
+    <noscript><p>Браузер не исполняет JavaScript. Каталог в этом режиме недоступен.</p></noscript>
+    <ol id="boot-events" aria-label="Журнал запуска"></ol>
+  </section>
+  <p id="boot-alert" role="alert" hidden></p>
+  <div id="shell" hidden>
     <header id="topbar"></header>
     <main id="screen" aria-label="VFM"></main>
     <footer id="footer"></footer>
   </div>
-  <script src="core.js"></script>
-  <script src="filmix.js"></script>
-  <script src="app.js"></script>
 </body>
 </html>
