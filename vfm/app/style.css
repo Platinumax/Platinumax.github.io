@@ -39,8 +39,10 @@ h2 { font-size: 22px; letter-spacing: -.015em; }
 .tile-text b, .tile-text span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .tile-text b { font-size: 17px; }
 .tile-text span { font-size: 14px; color: #d4cbd9; }
-.tile-text .filmix-score, .details > .filmix-score { display: inline-block; margin-top: 5px; padding: 2px 6px; border-radius: 4px; color: #ffdcac; background: #403047; font-weight: bold; font-size: 15px; }
-.details > .filmix-score { margin-top: 12px; padding: 5px 9px; font-size: 18px; }
+.filmix-votes { margin-top: 12px; }
+.filmix-votes span { display: inline-block; margin-right: 10px; padding: 3px 9px; border-radius: 4px; font-size: 15px; font-weight: bold; }
+.filmix-votes .likes { color: #d5ffdf; background: #254938; }
+.filmix-votes .dislikes { color: #ffe5e5; background: #603540; }
 .notice { max-width: 750px; margin: 12px 0; padding: 15px 18px; border-left: 3px solid #ffbb83; background: #30283a; color: #f8dfce; border-radius: 8px; }
 .details { max-width: 1050px; }
 .detail-poster { width: 20%; float: right; margin: 4px 0 20px 24px; border-radius: 12px; overflow: hidden; }
@@ -53,9 +55,6 @@ h2 { font-size: 22px; letter-spacing: -.015em; }
 .search { display: -webkit-flex; display: flex; max-width: 730px; margin-bottom: 14px; }
 .search .field { margin-right: 13px; }
 .search .button { margin: 0; }
-.history-item { display: block; width: 100%; max-width: 730px; padding: 13px 16px; margin: 0 0 10px; text-align: left; border-radius: 8px; background: #27283c; }
-.history-item b, .history-item span { display: block; }
-.history-item span { color: #ddd1db; }
 .events { max-width: 810px; margin-top: 14px; padding: 12px 18px 12px 38px; border-radius: 8px; background: #222335; color: #e3d8e3; font-size: 15px; }
 .player #topbar, .player #footer { display: none; }
 .player #screen { padding: 0; }

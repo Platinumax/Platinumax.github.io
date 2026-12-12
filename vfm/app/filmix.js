@@ -20,7 +20,10 @@
       xhr.ontimeout = function () { callback(failure('timeout')); };
       xhr.onload = function () {
         if (!xhr.status) { callback(failure('network')); return; }
-        if (xhr.status < 200 || xhr.status >= 300) { callback(failure('http', xhr.status)); return; }
+        if (xhr.status < 200 || xhr.status >= 300) {
+          callback(failure('http', xhr.status), xhr.responseText);
+          return;
+        }
         callback(null, xhr.responseText, xhr.status);
       };
       xhr.send(body || null);
@@ -31,13 +34,27 @@
     var headers = { Accept: 'application/json' };
     Object.keys(spec.headers || {}).forEach(function (name) { headers[name] = spec.headers[name]; });
     requestText(base + spec.path, spec.method, headers, spec.body, 12000, function (error, body, status) {
-      if (error) { callback(error); return; }
+      if (error) {
+        if (error.status === 400 && spec.path.indexOf('/refresh?') === 0 && rejectsSession(body)) {
+          error = failure('signin', 400);
+        }
+        callback(error);
+        return;
+      }
       if (!body || body.length > 2000000) { callback(failure('response', status)); return; }
       var data;
       try { data = JSON.parse(body); }
       catch (error) { callback(failure('response', status)); return; }
       callback(null, data, status);
     });
+  }
+
+  function rejectsSession(body) {
+    if (!body || body.length > 2048) { return false; }
+    try {
+      var data = JSON.parse(body);
+      return data && data.error_code === 0 && data.message === 'Wrong JWT Token';
+    } catch (error) { return false; }
   }
 
   function networkResult(error, status) {
@@ -54,6 +71,7 @@
   function create(transport, storage, log) {
     var session = storage.get('session', null);
     if (!allowSession(session)) { session = null; }
+    var persistent = !!session;
     var access = '';
     var epoch = 0;
     var pendingRefresh = null;
@@ -72,7 +90,9 @@
       if (!data || !hasSecret(data.accessToken)) { return false; }
       access = data.accessToken;
       session = { hash: hash, refreshToken: hasSecret(data.refreshToken) ? data.refreshToken : previous || '' };
-      if (allowSession(session) && !storage.set('session', session)) { log('Сеанс', 'хранилище недоступно'); }
+      persistent = allowSession(session) && storage.set('session', session);
+      if (!allowSession(session)) { log('Сеанс', 'Filmix не прислал токен для следующего запуска'); }
+      else if (!persistent) { log('Сеанс', 'хранилище недоступно'); }
       return true;
     }
 
@@ -80,8 +100,9 @@
       epoch += 1;
       access = '';
       session = null;
+      persistent = false;
       pendingRefresh = null;
-      storage.remove('session');
+      if (!storage.remove('session')) { log('Сеанс', 'не удалось очистить хранилище'); }
     }
 
     function refresh(done) {
@@ -95,14 +116,15 @@
         headers: { hash: previous.hash } }, function (error, data) {
         if (epoch !== current) { listeners.forEach(function (cb) { cb(failure('cancelled')); }); return; }
         pendingRefresh = null;
-        if (!error && !save(previous.hash, data, previous.refreshToken)) { error = failure('signin'); }
+        if (!error && !save(previous.hash, data, previous.refreshToken)) { error = failure('response'); }
         if (error && (error.code === 'signin' || error.status === 401 || error.status === 403)) { signOut(); }
         listeners.forEach(function (cb) { cb(error); });
       });
     }
 
     return {
-      account: function () { return access ? 'active' : session ? 'saved' : 'guest'; },
+      account: function () { return access ? 'active' : pendingRefresh ? 'restoring' : session ? 'saved' : 'guest'; },
+      remembered: function () { return persistent; },
       signOut: signOut,
       refresh: refresh,
       signIn: function (login, password, done) {
@@ -129,9 +151,14 @@
           delete spec.body;
         });
       },
-      catalog: function (query, page, done) {
+      catalog: function (query, page, done, filters) {
         var path = '/list?limit=18&page=' + page;
         if (query) { path += '&search=' + encodeURIComponent(query); }
+        if (filters) {
+          if (/^s(?:0|7|14|93)$/.test(filters.category)) { path += '&category=' + filters.category.slice(1); }
+          if (core.integer(filters.genre)) { path += '&genre=' + filters.genre; }
+          if (filters.sort === 'year') { path += '&sort=year'; }
+        }
         request(query ? 'Поиск' : 'Каталог', { method: 'GET', path: path }, function (error, data) {
           if (error) { done(error); return; }
           if (!data || data.status !== 'ok' || !Array.isArray(data.items)) { done(failure('response')); return; }
@@ -173,18 +200,11 @@
     }).replace(/\s+/g, ' ').trim().slice(0, 2200);
   }
 
-  function ratingValue(body) {
-    var block = /<(span|div)\b[^>]*\bitemprop\s*=\s*["']aggregateRating["'][^>]*>([\s\S]{0,2500}?)<\/\1\s*>/i.exec(body);
+  function votes(body) {
+    var block = /<span\b[^>]*\bid=["']ratig-layer-\d+["'][^>]*\bitemprop=["']aggregateRating["'][^>]*>([\s\S]{0,2000})/i.exec(body);
     if (!block) { return null; }
-    var metadata = block[2].match(/<meta\b[^>]*>/gi) || [];
-    var values = {};
-    metadata.forEach(function (tag) {
-      var name = /\bitemprop\s*=\s*["'](ratingValue|ratingCount|bestRating|worstRating)["']/i.exec(tag);
-      var value = /\bcontent\s*=\s*["'](\d+(?:[.,]\d+)?)["']/i.exec(tag);
-      if (name && value) { values[name[1].toLowerCase()] = Number(value[1].replace(',', '.')); }
-    });
-    return values.ratingcount > 0 && values.bestrating === 10 && values.worstrating === 0 &&
-      values.ratingvalue >= 0 && values.ratingvalue <= 10 ? values.ratingvalue : null;
+    var counts = /^(?:(?!<\/span>)[\s\S])*<span class=["']rateinf ratePos["']>\s*(\d{1,9})\s*<\/span>\s*(?:<i\b[^>]*>\s*<\/i>\s*)?<span class=["']rateinf rateNeg["']>\s*(\d{1,9})\s*<\/span>/i.exec(block[1]);
+    return counts ? { likes: Number(counts[1]), dislikes: Number(counts[2]) } : null;
   }
 
   function createMetadata(log) {
@@ -212,9 +232,9 @@
         if (error && error.status === 429) { nextStart = Date.now() + 45000; }
         var page = null;
         if (!error && body && body.length <= 1200000) {
-          page = { description: synopsisText(body), rating: ratingValue(body) };
+          page = { description: synopsisText(body), votes: votes(body) };
           if (!cache[job.url]) { keys.push(job.url); }
-          cache[job.url] = page;
+          cache[job.url] = { page: page, until: Date.now() + 15 * 60 * 1000 };
           if (keys.length > 72) { delete cache[keys.shift()]; }
         }
         active = false;
@@ -226,7 +246,7 @@
 
     return function (url, done, priority) {
       if (!/^https:\/\/filmix\.gg\/(?:film|seria|mults|multser)\/[a-z0-9_/-]+\.html$/i.test(url)) { done(null); return; }
-      if (cache[url]) { done(cache[url]); return; }
+      if (cache[url] && cache[url].until > Date.now()) { done(cache[url].page); return; }
       if (pending[url]) { pending[url].listeners.push(done); return; }
       var job = { url: url, listeners: [done] };
       pending[url] = job;
@@ -235,5 +255,5 @@
     };
   }
 
-  return { create: create, transport: xhrTransport, createMetadata: createMetadata, synopsisText: synopsisText, ratingValue: ratingValue };
+  return { create: create, transport: xhrTransport, createMetadata: createMetadata, synopsisText: synopsisText, votes: votes };
 }));

@@ -119,6 +119,7 @@ async function main() {
     const mock = `<script>
       window.XMLHttpRequest = function () {};
       window.testAuth = [];
+      window.testPages = [];
       window.XMLHttpRequest.prototype.open = function (method, url, async) {
         if (async !== true) { throw new Error('Expected an asynchronous request'); }
         this.method = method;
@@ -130,24 +131,51 @@ async function main() {
         window.setTimeout(function () {
           xhr.status = 200;
           if (xhr.url.indexOf('://filmix.gg/') !== -1) {
-            xhr.responseText = '<span itemprop="aggregateRating"><meta itemprop="bestRating" content="10"><meta itemprop="worstRating" content="0"><meta itemprop="ratingValue" content="7"><meta itemprop="ratingCount" content="129"></span>';
+            xhr.responseText = '<span id="ratig-layer-701" itemprop="aggregateRating"><span class="rateinf ratePos">358</span><span class="rateinf rateNeg">180</span></span>';
           } else if (/request-token/.test(xhr.url)) {
             window.testAuth.push('challenge');
             xhr.responseText = '{"token":"fixture-hash"}';
           } else if (xhr.url.slice(-5) === '/auth') {
             window.testAuth.push(body);
             xhr.responseText = '{"accessToken":"fixture-access","refreshToken":"fixture-refresh"}';
-          } else { xhr.responseText = JSON.stringify({ status: 'ok', has_next_page: false,
-            items: [{ id: 701, title: /search=/.test(xhr.url) ? 'Результат поиска' : 'Проверочный фильм',
-              url: 'https://filmix.fm/film/drama/701-example.html', genres: [{ name: 'Драмы' }] }] }); }
+          } else if (xhr.url.indexOf('/refresh?') !== -1) {
+            window.testAuth.push('refresh');
+            xhr.responseText = '{"accessToken":"fixture-access-new","refreshToken":"fixture-refresh-rotated"}';
+          } else if (/video-links$/.test(xhr.url)) { xhr.responseText = '[]'; }
+          else {
+            var search = /search=/.test(xhr.url);
+            var second = /page=2/.test(xhr.url);
+            var first = second ? 718 : 701;
+            var items = [];
+            window.testPages.push(second ? 2 : 1);
+            for (var offset = 0; offset < (search ? 1 : 18); offset += 1) {
+              items.push({ id: first + offset, title: search ? 'Результат поиска' : 'Проверочный фильм',
+                url: 'https://filmix.fm/film/drama/' + (first + offset) + '-example.html', genres: [{ id: 1, name: 'Драмы' }] });
+            }
+            xhr.responseText = JSON.stringify({ status: 'ok', has_next_page: !search && !second, items: items });
+          }
           xhr.onload();
         }, 140);
       };
     </script>`;
-    await open(fixture('mock-catalog', { change: html => html.replace('<script id="vfm-bootstrap">', mock + '<script id="vfm-bootstrap">') }));
+    const mockDirectory = fixture('mock-catalog', { change: html => html.replace('<script id="vfm-bootstrap">', mock + '<script id="vfm-bootstrap">') });
+    await open(mockDirectory);
     await until('document.querySelector("[data-key=item-701]").textContent.indexOf("Проверочный фильм") >= 0');
-    await until('document.querySelector("[data-key=item-701] .filmix-score").textContent === "Filmix 7/10"');
     assert.equal(await evaluate('getComputedStyle(document.querySelector(".tile")).display'), 'inline-block');
+    const send = key => `(function () { var event=document.createEvent("Event"); event.initEvent("keydown",true,true); Object.defineProperty(event,"keyCode",{value:${key}}); document.activeElement.dispatchEvent(event); }())`;
+    await evaluate('document.querySelector("[data-key=item-701]").focus()');
+    await evaluate(send(39));
+    assert.equal(await evaluate('document.activeElement.getAttribute("data-key")'), 'item-702');
+    for (let step = 0; step < 3; step += 1) await evaluate(send(40));
+    await until('document.querySelectorAll(".tile").length === 35');
+    assert(await evaluate('window.pageYOffset > 0 && document.activeElement.getBoundingClientRect().bottom <= window.innerHeight'));
+    assert.equal(await evaluate('window.testPages.join(",")'), '1,2');
+    assert.equal(await evaluate('document.querySelectorAll("[data-key=item-718]").length'), 1);
+    const beforeDetails = await evaluate('document.activeElement.getAttribute("data-key")');
+    await evaluate('document.activeElement.click()');
+    await until('document.querySelector(".filmix-votes").textContent.indexOf("Лайки: 358") >= 0');
+    await evaluate(send(461));
+    assert.equal(await evaluate('document.activeElement.getAttribute("data-key")'), beforeDetails);
     await evaluate('document.querySelector("[data-key=nav-search]").click()');
     await evaluate('document.querySelector("[data-key=search-field]").value="Проверка"; document.querySelector("[data-key=search-submit]").click()');
     await until('document.querySelector("[data-key=item-701]").textContent.indexOf("Результат поиска") >= 0');
@@ -162,7 +190,11 @@ async function main() {
     await evaluate('document.querySelector("[data-key=sign-in]").click()');
     await until('!!document.querySelector("[data-key=sign-out]")');
     assert.equal(await evaluate('window.testAuth.length'), 2);
-    console.log('PASS Filmix rating, search, TV Back and Enter without implicit sign-in in Chromium 38 with mocked XMLHttpRequest');
+    await cdp.send('Page.reload');
+    await until('window.testAuth[0] === "refresh" && /fixture-refresh-rotated/.test(localStorage.getItem("vfm.session"))');
+    await evaluate('document.querySelector("[data-key=nav-account]").click(); document.querySelector("[data-key=sign-out]").click()');
+    assert.equal(await evaluate('localStorage.getItem("vfm.session")'), null);
+    console.log('PASS Filmix votes, remote scroll, appended page, search, TV Back, Enter and restored session in Chromium 38 with mocked XMLHttpRequest');
 
     const noScript = fixture('no-script', { change: html => html.replace(/<script id="vfm-bootstrap">[\s\S]*?<\/script>/, '') });
     await open(noScript);

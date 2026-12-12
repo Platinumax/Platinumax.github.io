@@ -40,6 +40,12 @@
     return result;
   }
 
+  function genreOptions(value) {
+    return list(value).slice(0, 24).filter(function (entry) {
+      return entry && integer(entry.id) > 0 && string(entry.name, 44);
+    }).map(function (entry) { return { id: integer(entry.id), label: string(entry.name, 44) }; });
+  }
+
   function card(raw) {
     if (!raw || !integer(raw.id) || !string(raw.title, 140)) { return null; }
     var page = safeUrl(raw.url);
@@ -51,7 +57,7 @@
       year: integer(raw.year), section: section,
       series: section === 's7' || section === 's93' || integer(raw.last_episode) > 0,
       poster: safeUrl(raw.poster), page: canonical ? 'https://filmix.gg' + canonical[1] : '',
-      description: string(raw.description, 2200), genres: genres(raw.genres)
+      description: string(raw.description, 2200), genres: genres(raw.genres), genreOptions: genreOptions(raw.genres)
     };
   }
 

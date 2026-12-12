@@ -39,26 +39,23 @@ function checkDeclarations(node, parent, grandparent, file) {
 
 test('Filmix TV record uses current field names, genre shape and canonical synopsis path', () => {
   assert.deepEqual(core.card(movie), { id: 7, title: 'Пример', original: 'Example', year: 2026, section: 's0',
-    series: false, poster: movie.poster, page: 'https://filmix.gg/film/drama/7-example.html', description: '', genres: ['Драмы'] });
+    series: false, poster: movie.poster, page: 'https://filmix.gg/film/drama/7-example.html', description: '', genres: ['Драмы'],
+    genreOptions: [{ id: 1, label: 'Драмы' }] });
   assert.equal(core.card({ ...movie, url: 'https://evil.test/seria/a/7-example.html' }).page, '');
   assert.equal(core.card({ id: 'hello', title: 'Unknown' }), null);
   assert.equal(filmix.synopsisText('<div class="full-story">Драма &amp; <b>история</b></div>'), 'Драма & история');
   assert.equal(filmix.synopsisText('<meta name="description" content="Other">'), '');
 });
 
-test('uses the Filmix rating exclusively from the public AggregateRating block', () => {
-  const metadata = (score, count) => `<span itemprop="aggregateRating" itemscope itemtype="https://schema.org/AggregateRating">
-    <meta itemprop="bestRating" content="10"><meta itemprop="worstRating" content="0">
-    <meta itemprop="ratingValue" content="${score}"><meta itemprop="ratingCount" content="${count}">
-    <span class="rateinf ratePos">90</span></span>`;
-  const unrelated = '<span class="kinopoisk">7.403</span><meta itemprop="ratingValue" content="9">';
-  assert.equal(filmix.ratingValue(unrelated + metadata(7, 129)), 7);
-  assert.equal(filmix.ratingValue(metadata('7,4', 3)), 7.4);
-  assert.equal(filmix.ratingValue(metadata(0, 6)), 0);
-  assert.equal(filmix.ratingValue(metadata(0, 0)), null);
-  assert.equal(filmix.ratingValue(metadata(12, 63)), null);
-  assert.equal(filmix.ratingValue(unrelated), null);
-  assert.equal(filmix.ratingValue('<span itemprop="aggregateRating"></span>' + unrelated), null);
+test('reads separate public Filmix vote counters, including zero, and ignores external ratings', () => {
+  const markup = '<span id="ratig-layer-186767" itemprop="aggregateRating">' +
+    '<meta itemprop="ratingValue" content="7"><span class="rateinf ratePos">358</span>' +
+    '<i title="Плохо" class="negative"></i><span class="rateinf rateNeg">180</span></span>';
+  assert.deepEqual(filmix.votes(markup), { likes: 358, dislikes: 180 });
+  assert.deepEqual(filmix.votes(markup.replace('358', '0')), { likes: 0, dislikes: 180 });
+  assert.equal(filmix.votes(markup.replace('358', '-1')), null);
+  assert.equal(filmix.votes(markup.replace('ratig-layer-186767', 'kinopoisk')), null);
+  assert.equal(filmix.votes('<span id="ratig-layer-4" itemprop="aggregateRating"></span>' + markup.replace(/<span [^>]+>/, '')), null);
 });
 
 test('auth waits for one active sign-in before sending another request', () => {
@@ -147,6 +144,44 @@ test('catalog request, account login, token refresh, signed request and logout w
   assert.equal(data.size, 0);
   assert.equal((await run(done => reopened.videos(7, done)))[0].sources[0].quality, 480);
   assert(!JSON.stringify(logs).includes('test-refresh'));
+});
+
+test('verified catalog filters combine, while unknown values are dropped', () => {
+  const routes = [];
+  const api = filmix.create((spec, done) => {
+    routes.push(spec.path);
+    done(null, { status: 'ok', items: [], has_next_page: false });
+  }, core.makeStorage(null), () => {});
+  api.catalog('', 3, () => {}, { category: 's0', genre: 8, sort: 'year' });
+  api.catalog('', 1, () => {}, { category: '0&extra', genre: '1&extra', sort: 'unknown' });
+  assert.deepEqual(routes, ['/list?limit=18&page=3&category=0&genre=8&sort=year', '/list?limit=18&page=1']);
+});
+
+test('restoration preserves tokens on transient errors, serializes concurrent refresh and clears rejected sessions', () => {
+  const records = new Map();
+  const storage = core.makeStorage({ getItem: key => records.get(key) ?? null,
+    setItem: (key, value) => records.set(key, value), removeItem: key => records.delete(key) });
+  storage.set('session', { hash: 'mock-hash', refreshToken: 'mock-initial' });
+  const pending = [];
+  const outcomes = [];
+  const api = filmix.create((spec, done) => pending.push({ spec, done }), storage, () => {});
+  const outcome = error => outcomes.push(error && (error.status || error.code));
+  api.refresh(outcome);
+  api.refresh(outcome);
+  assert.equal(api.account(), 'restoring');
+  assert.equal(pending.length, 1);
+  pending.shift().done({ code: 'http', status: 503 });
+  assert.deepEqual(outcomes, [503, 503]);
+  assert.equal(storage.get('session').refreshToken, 'mock-initial');
+  api.refresh(outcome);
+  pending.shift().done(null, { accessToken: 'mock-access' });
+  assert.equal(api.account(), 'active');
+  assert.equal(storage.get('session').refreshToken, 'mock-initial');
+  api.refresh(outcome);
+  pending.shift().done({ code: 'http', status: 401 });
+  assert.equal(api.account(), 'guest');
+  assert.equal(storage.get('session', null), null);
+  assert.equal(outcomes.at(-1), 401);
 });
 
 test('malformed catalog, offline timeout and bad credentials are distinguishable', async () => {

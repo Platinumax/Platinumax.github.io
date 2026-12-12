@@ -18,6 +18,8 @@ const catalog = { status: 'ok', page: 1, has_next_page: false, items: [{
   id: 17, title: 'Тестовый сериал', original_name: 'Local test', year: 2026, last_episode: 2,
   url: 'https://filmix.fm/seria/drama/17-test.html', genres: [{ id: 1, name: 'Драмы' }]
 }] };
+const cors = { 'access-control-allow-origin': 'null', 'access-control-allow-methods': 'GET,POST,OPTIONS',
+  'access-control-allow-headers': 'authorization,content-type,hash' };
 
 async function browserPage(t, options = {}) {
   if (target) assert(existsSync(target), 'Set VFM_BROWSER_PATH to a Chromium executable');
@@ -134,12 +136,11 @@ test('mock catalog, ordinary remote navigation, sign-in errors, live media eleme
   });
   await page.route('https://filmix.gg/**', route => route.fulfill({ status: 200, headers: {
     'access-control-allow-origin': '*', 'content-type': 'text/html; charset=utf-8'
-  }, body: '<div class="full-story">Проверка описания карточки.</div><span itemprop="aggregateRating"><meta itemprop="bestRating" content="10"><meta itemprop="worstRating" content="0"><meta itemprop="ratingValue" content="7"><meta itemprop="ratingCount" content="129"></span>' }));
+  }, body: '<div class="full-story">Проверка описания карточки.</div><span id="ratig-layer-17" itemprop="aggregateRating"><meta itemprop="ratingValue" content="7"><span class="rateinf ratePos">358</span><span class="rateinf rateNeg">180</span></span>' }));
 
   const byKey = name => page.locator(`[data-key="${name}"]`);
   await page.goto(index);
   await byKey('item-17').waitFor();
-  await byKey('item-17').getByText('Filmix 7/10').waitFor();
   await byKey('cat-all').focus();
   await page.keyboard.press('ArrowRight');
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-key')), 'cat-s0');
@@ -148,7 +149,8 @@ test('mock catalog, ordinary remote navigation, sign-in errors, live media eleme
   await byKey('episode-1').waitFor();
   await byKey('episode-1').click();
   await page.getByText('Проверка описания карточки.').waitFor();
-  await page.locator('.details').getByText('Filmix 7/10').waitFor();
+  await page.locator('.details').getByText('Лайки: 358', { exact: true }).waitFor();
+  await page.locator('.details').getByText('Дизлайки: 180', { exact: true }).waitFor();
   await key(page, 461);
   await byKey('item-17').waitFor();
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-key')), 'item-17');
@@ -156,7 +158,6 @@ test('mock catalog, ordinary remote navigation, sign-in errors, live media eleme
   await byKey('search-field').fill('Сериал');
   await byKey('search-field').press('Enter');
   await byKey('item-17').waitFor();
-  await byKey('item-17').getByText('Filmix 7/10').waitFor();
   assert.equal(searches, 1);
   await byKey('nav-account').click();
   await byKey('login').fill('mock-account');
@@ -187,6 +188,10 @@ test('mock catalog, ordinary remote navigation, sign-in errors, live media eleme
   await byKey('nav-history').click();
   await byKey('history-0').waitFor();
   assert.match(await byKey('history-0').textContent(), /Сезон 2, серия 2/);
+  assert.equal(await byKey('history-0').locator('.poster .placeholder').count(), 1);
+  await byKey('history-0').click();
+  await byKey('resume').waitFor();
+  assert.equal(await byKey('season-1').evaluate(node => node.className.includes('active')), true);
   assert.deepEqual(errors, []);
 });
 
@@ -242,6 +247,118 @@ test('keyboard Enter confirms each account field, while only the button sends on
     assert.match(data, /mock-refresh/);
     assert.doesNotMatch(data, /account-example|pass-example|mock-access/);
   } finally { release(); }
+});
+
+test('Down reveals cards, appends one page at a time and Back restores scroll and focus', { timeout: 40000 }, async t => {
+  const page = await browserPage(t, { viewport: { width: 960, height: 530 } });
+  const calls = [];
+  const requests = [];
+  let failPageThree = true;
+  await page.route('https://api.filmix.tv/**', async route => {
+    const url = new URL(route.request().url());
+    if (!url.pathname.endsWith('/list')) return route.fulfill({ status: 200, headers: cors, json: [] });
+    const number = Number(url.searchParams.get('page'));
+    calls.push(number);
+    requests.push(url.searchParams.toString());
+    if (number === 3 && failPageThree) {
+      failPageThree = false;
+      return route.fulfill({ status: 503, headers: cors, json: {} });
+    }
+    if (number === 2) await new Promise(resolve => setTimeout(resolve, 300));
+    const start = (number - 1) * 17 + 1;
+    const items = Array.from({ length: 18 }, (_, i) => ({ id: start + i, title: 'Карточка ' + (start + i),
+      genres: [{ id: 1, name: 'Драмы' }] }));
+    await route.fulfill({ status: 200, headers: cors, json: { status: 'ok', page: number, has_next_page: number < 5, items } });
+  });
+  const byKey = name => page.locator(`[data-key="${name}"]`);
+  const focused = () => page.evaluate(() => document.activeElement.getAttribute('data-key'));
+  await page.goto(index);
+  await byKey('item-1').focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await focused(), 'item-2');
+  for (let i = 0; i < 3; i += 1) await page.keyboard.press('ArrowDown');
+  assert(await page.evaluate(() => window.pageYOffset > 450));
+  assert(await page.evaluate(() => document.activeElement.getBoundingClientRect().bottom <= window.innerHeight));
+  await page.waitForFunction(() => document.querySelectorAll('.tile').length === 35);
+  assert.deepEqual(calls, [1, 2]);
+  assert.equal(await byKey('item-18').count(), 1);
+  const item = await focused();
+  const scroll = await page.evaluate(() => window.pageYOffset);
+  await page.keyboard.press('Enter');
+  await page.getByText('Filmix не выдал доступных HTTPS-источников', { exact: false }).waitFor();
+  await key(page, 461);
+  assert.equal(await focused(), item);
+  assert.equal(await page.evaluate(() => window.pageYOffset), scroll);
+  await byKey('next').click();
+  await byKey('retry-catalog').waitFor();
+  assert.equal(await page.locator('.tile').count(), 35);
+  await byKey('retry-catalog').click();
+  await page.waitForFunction(() => document.querySelectorAll('.tile').length === 52);
+  await byKey('next').click();
+  await page.waitForFunction(() => document.querySelectorAll('.tile').length === 69);
+  assert.equal(await byKey('next').innerText(), 'Следующие страницы');
+  await byKey('next').click();
+  await page.waitForFunction(() => document.querySelectorAll('.tile').length === 17);
+  assert.equal(await byKey('item-69').count(), 0);
+  assert.equal(await byKey('item-70').count(), 1);
+  await byKey('previous').click();
+  await byKey('item-1').waitFor();
+  await byKey('cat-s7').click();
+  await byKey('cat-s7').waitFor();
+  await byKey('genres').click();
+  await byKey('genre-1').click();
+  await byKey('genres').waitFor();
+  await byKey('sort').click();
+  await byKey('sort').waitFor();
+  assert.deepEqual(calls, [1, 2, 3, 3, 4, 5, 1, 1, 1, 1]);
+  assert.match(requests.at(-1), /&category=7&genre=1&sort=year$/);
+});
+
+test('startup restores the saved session, retries safely and persists logout', { timeout: 25000 }, async t => {
+  const page = await browserPage(t);
+  const refreshes = [];
+  let response = 503;
+  await page.route('https://api.filmix.tv/**', route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    if (!url.pathname.endsWith('/refresh')) return route.fulfill({ status: 200, headers: cors, json: catalog });
+    refreshes.push(url.searchParams.get('refreshToken'));
+    return route.fulfill({ status: response, headers: cors,
+      json: response === 200 ? { accessToken: 'temporary-access', refreshToken: 'rotated-token' } :
+        response === 400 ? { message: 'Wrong JWT Token', error_code: 0 } : {} });
+  });
+  const byKey = name => page.locator(`[data-key="${name}"]`);
+  await page.goto(index);
+  await page.evaluate(() => localStorage.setItem('vfm.session', JSON.stringify({ hash: 'saved-hash', refreshToken: 'saved-token' })));
+  await page.reload();
+  await byKey('item-17').waitFor();
+  await byKey('nav-account').click();
+  await byKey('recover-session').waitFor();
+  assert.deepEqual(refreshes, ['saved-token']);
+  assert.match(await page.evaluate(() => localStorage.getItem('vfm.session')), /saved-token/);
+  response = 200;
+  await byKey('recover-session').click();
+  await page.getByText('Вы вошли.', { exact: false }).waitFor();
+  assert.match(await page.evaluate(() => localStorage.getItem('vfm.session')), /rotated-token/);
+  response = 400;
+  await page.reload();
+  await page.waitForFunction(() => localStorage.getItem('vfm.session') === null);
+  await byKey('nav-account').click();
+  await byKey('login').waitFor();
+  await page.getByText('Срок сохранённого сеанса истёк.', { exact: false }).waitFor();
+  assert.deepEqual(refreshes, ['saved-token', 'saved-token', 'rotated-token']);
+  response = 200;
+  await page.evaluate(() => localStorage.setItem('vfm.session', JSON.stringify({ hash: 'saved-hash', refreshToken: 'other-token' })));
+  await page.reload();
+  await byKey('nav-account').click();
+  await page.getByText('Вы вошли.', { exact: false }).waitFor();
+  await byKey('sign-out').click();
+  await page.reload();
+  await byKey('nav-account').click();
+  await byKey('login').waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem('vfm.session')), null);
+  assert.deepEqual(refreshes, ['saved-token', 'saved-token', 'rotated-token', 'other-token']);
 });
 
 test('live HTTPS Filmix catalog, search and guest media options in Edge', { skip: process.env.VFM_LIVE !== '1', timeout: 45000 }, async t => {
