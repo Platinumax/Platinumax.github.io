@@ -1,0 +1,17 @@
+{
+  "name": "vfm-webos",
+  "version": "0.1.0",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test test/*.test.cjs",
+    "test:browser": "node --test test/browser.cjs",
+    "build": "node tools/build.cjs",
+    "verify": "node tools/verify.cjs"
+  },
+  "devDependencies": {
+    "@webos-tools/cli": "3.2.6",
+    "acorn": "8.19.2",
+    "playwright-core": "1.66.0"
+  }
+}
