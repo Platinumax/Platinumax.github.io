@@ -69,6 +69,7 @@ jobs:
           mkdir -p _site/data
           cp index.html vlas.js _site/
           if [ -f data/rankings.json ]; then cp data/rankings.json _site/data/; fi
+          node vfm/tools/stage-pages.cjs _site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
