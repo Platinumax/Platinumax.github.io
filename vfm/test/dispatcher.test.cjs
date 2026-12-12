@@ -28,6 +28,7 @@ function fixture() {
     alive: () => local.live,
     recover: () => local.report,
     launch: async item => { history.push({ event: 'launch', id: item.id }); return local.answer; },
+    verifyDraft: () => 3,
     release: () => release,
     pushOrConfirm: commit => history.push({ event: 'push_or_confirm', commit }),
     checkRelease: async () => local.publication,
@@ -84,8 +85,9 @@ test('typed infrastructure block remains queued without attempting a release', a
   f.status.task = trigger('VFM-INFRA') + trigger('VFM-NEXT');
   f.local.answer = { outcome: 'BLOCKED', reason: 'INFRASTRUCTURE_HANDOFF' };
   assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'BLOCKED');
-  assert.match(f.saved.active.blockage.details, /публикации инфраструктуры/);
-  assert.equal(f.saved.active.item.id, 'VFM-INFRA');
+  assert.equal(f.saved.active, null);
+  assert.match(f.saved.parked['VFM-INFRA'].blockage.details, /публикации инфраструктуры/);
+  assert.equal(f.saved.parked['VFM-INFRA'].item.id, 'VFM-INFRA');
   assert.deepEqual(f.saved.queue.map(entry => entry.id), ['VFM-NEXT']);
   assert(!f.history.some(entry => entry.event === 'push_or_confirm'));
   f.status.status = '<!-- handled: VFM-INFRA -->';
@@ -133,7 +135,7 @@ test('limits retain accepted work and a second job through serialized restart', 
   f.status.task = trigger('VFM-ONE') + trigger('VFM-TWO');
   f.local.answer = 'LIMIT';
   assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'RETRY');
-  assert.deepEqual(f.saved.queue, [{ id: 'VFM-TWO', sha }]);
+  assert.deepEqual(f.saved.queue.map(entry => entry.id), ['VFM-TWO']);
   assert.equal(f.saved.active.item.id, 'VFM-ONE');
   assert.equal(f.saved.active.after, 900000);
   assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'RETRY');
@@ -143,6 +145,88 @@ test('limits retain accepted work and a second job through serialized restart', 
   assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'PUBLISHING');
   assert.equal(f.history.filter(entry => entry.event === 'launch').length, 2);
   assert.equal(failureDelay(12, 900000), 7200000);
+});
+
+test('013 takes priority over the legacy blocked head; 011 and 012 drafts can proceed independently', async () => {
+  const f = fixture();
+  const id = 'VFM-20261212-011';
+  const next = 'VFM-20261212-012';
+  const recovery = 'VFM-20261212-013';
+  const state = f.saved;
+  state.active = { item: { id, sha }, phase: 'blocked', after: 0, blockage: { details: 'original', reported: true } };
+  state.queue.push({ id: next, sha }, { id: recovery, sha });
+  for (const key of ['parked','workDone','confirmed','controlsSeen']) delete state[key];
+  f.status.task = trigger(id) + trigger(next) + trigger(recovery);
+  assert.equal(await dispatcher(f.adapter, state).tick(), 'RECOVERY');
+  assert.equal(f.saved.active, null);
+  assert.equal(f.saved.parked[id].blockage.details, 'original');
+  assert.equal(f.saved.parked[id].waitForPrerequisites, true);
+  assert(!f.history.some(row => row.event === 'launch'));
+  f.status.status = '<!-- handled: ' + recovery + ' -->';
+  f.local.answer = 'PARTIAL';
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'PARTIAL');
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'PARTIAL');
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'PARTIAL');
+  const idle = dispatcher(f.adapter, f.saved);
+  assert.equal(await idle.tick(), 'BLOCKED');
+  assert.deepEqual(f.history.filter(row => row.event === 'launch').map(row => row.id),
+    [id + '.CAT', next + '.CONFIG', next + '.CAT']);
+  assert.equal(Object.keys(f.saved.workDone).length, 3);
+  assert(idle.overview().some(row => row.id === id && row.state === 'BLOCKED'));
+  assert(idle.overview().some(row => row.id === next + '.CONFIG' && row.state === 'PARTIAL'));
+  assert(!f.status.status.includes(id));
+  assert(!f.history.some(row => row.event === 'push_or_confirm'));
+});
+
+test('dependencies and CONFIRM survive restart and prevent publication until their evidence arrives', async () => {
+  const f = fixture();
+  f.status.task = trigger('VFM-DRAFT') + '- Режим: WORK\n' +
+    trigger('VFM-RELEASE') + '- Зависит от: VFM-DRAFT\n- Условия: TEST_LG_OK\n';
+  f.local.answer = 'PARTIAL';
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'PARTIAL');
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'BLOCKED');
+  f.status.task += trigger('VFM-EMPTY-PROOF', 'CONFIRM') + '- Условие: TEST_LG_OK\n';
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'BLOCKED');
+  f.local.answer = 'READY';
+  f.status.task += trigger('VFM-TEST-PROOF', 'CONFIRM') + '- Условие: TEST_LG_OK\n- Доказательство: VFM-QA-TEST\n';
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'PUBLISHING');
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'PUBLISHING');
+  f.local.publication = 123;
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'WAITING');
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'WAITING');
+  assert.equal(f.history.filter(row => row.event === 'push_or_confirm').length, 1);
+  assert.equal(f.history.filter(row => row.event === 'condition_confirmed').length, 1);
+  assert.match(f.status.status, /VFM-RELEASE/);
+  assert.doesNotMatch(f.status.status, /VFM-DRAFT/);
+});
+
+test('RESUME is consumed once; STOP preserves blocked and partial work', async () => {
+  const f = fixture();
+  f.status.task = trigger('VFM-PARK') + trigger('VFM-DRAFT') + '- Режим: WORK\n';
+  f.local.answer = { outcome: 'BLOCKED', reason: 'LIVE_QA_REQUIRED' };
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'BLOCKED');
+  f.local.answer = 'PARTIAL';
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'PARTIAL');
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'BLOCKED');
+  f.status.task += trigger('VFM-RETRY', 'RESUME') + '- Задание: VFM-PARK\n';
+  f.local.answer = { outcome: 'BLOCKED', reason: 'LIVE_QA_REQUIRED' };
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'BLOCKED');
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'BLOCKED');
+  f.status.task += trigger('VFM-STOP', 'STOP') + trigger('VFM-LATER');
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'STOPPED');
+  assert(f.saved.parked['VFM-PARK']);
+  assert(f.saved.workDone['VFM-DRAFT']);
+  assert.deepEqual(f.history.filter(row => row.event === 'launch').map(row => row.id),
+    ['VFM-PARK', 'VFM-DRAFT', 'VFM-PARK']);
+});
+
+test('READY cannot make an offline work item publish', async () => {
+  const f = fixture();
+  f.status.task = trigger('VFM-DRAFT') + '- Режим: WORK\n';
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'BLOCKED');
+  assert.equal(f.saved.parked['VFM-DRAFT'].blockage.reason, 'validation_failed');
+  assert(!f.history.some(row => row.event === 'push_or_confirm'));
+  assert(!f.saved.workDone['VFM-DRAFT']);
 });
 
 test('restart waits for an existing CLI process, then reuses its successful package', async () => {

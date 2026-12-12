@@ -231,16 +231,31 @@ function createPublisher(config) {
     return root;
   }
 
-  function release(item, directory) {
+  function staged(directory) {
     const root = path.join(directory, 'workspace');
     const { head, version } = readJson(path.join(directory, 'base.json'));
     assert.match(head, /^[0-9a-f]{40}$/);
     isolated(directory, ['add', '-A', '--', '.']);
     const diff = ['diff', '--cached', '--no-renames', '--no-ext-diff', '--no-textconv', head];
     const files = isolated(directory, [...diff, '--name-only', '-z']).stdout.split('\0').filter(Boolean);
-    guardChanges(files);
+    if (files.length) guardChanges(files);
     const modes = isolated(directory, [...diff, '--raw', '--no-abbrev']).stdout;
     assert(!/^:\d+ (?:120000|160000) /m.test(modes), 'symlinks and submodules are outside the release format');
+    return { root, diff, files, version };
+  }
+
+  function verifyDraft(directory) {
+    const { root, files, version } = staged(directory);
+    assert.equal(readJson(path.join(root, 'vfm/app/appinfo.json')).version, version);
+    assert.equal(readJson(path.join(root, 'vfm/package.json')).version, version);
+    assert.equal(readJson(path.join(root, 'vfm/package-lock.json')).version, version);
+    assert(!files.some(file => /^vfm\/(?:releases\/|apps\.json$|manifest\.json$)/i.test(file)), 'drafts cannot change package artifacts');
+    return files.length;
+  }
+
+  function release(item, directory) {
+    const { root, diff, files, version } = staged(directory);
+    assert(files.length, 'release contains no changes');
     const changedArtifacts = isolated(directory, [...diff, '--diff-filter=DM', '--name-only', '-z']).stdout.split('\0');
     assert(!changedArtifacts.some(file => /^vfm\/releases\/.*\.ipk$/i.test(file)), 'published packages are immutable');
     validateRelease(root, version);
@@ -271,7 +286,7 @@ function createPublisher(config) {
     git(checkout, ['push', '-q', 'origin', commit + ':main'], { code: 'github_push' });
   }
 
-  return { update, workspace, release, pushOrConfirm };
+  return { update, workspace, verifyDraft, release, pushOrConfirm };
 }
 
 async function web(url, kind) {

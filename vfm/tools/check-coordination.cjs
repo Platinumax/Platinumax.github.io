@@ -13,7 +13,7 @@ function entries(markdown, kind) {
     ids.add(id);
     const body = markdown.slice(match.index + match[0].length, headings[index + 1]?.index).trim();
     const date = /^- Дата:[ \t]*(\d{4}-\d{2}-\d{2})(?:[ \t]*$|T)/m.exec(body)?.[1];
-    const command = /^- Команда:[ \t]*(RUN|STOP)[ \t]*\r?$/m.exec(body)?.[1];
+    const command = /^- Команда:[ \t]*(RUN|STOP|CONFIRM|RESUME)[ \t]*\r?$/m.exec(body)?.[1];
     const taskId = new RegExp(`^- Задание:[ \\t]*(${idPattern})[ \\t]*\\r?$`, 'm').exec(body)?.[1];
     return { id, date: date || '', command: command || '', taskId: taskId || '', body };
   });
@@ -37,6 +37,7 @@ function classify(taskText, qaText, statusText) {
   return {
     stop: unhandled.find(item => item.command === 'STOP') || null,
     tasks: unhandled.filter(item => item.date && item.command === 'RUN'),
+    controls: unhandled.filter(item => item.date && ['CONFIRM', 'RESUME'].includes(item.command)),
     invalidTaskIds: unhandled.filter(item => !item.date || !item.command).map(item => item.id),
     unreadQa,
   };

@@ -13,7 +13,7 @@ try {
     $version = 'runtime-' + [guid]::NewGuid().ToString('N')
     $target = Join-Path $runtime $version
     $null = New-Item -ItemType Directory -Path $target
-    foreach ($file in 'dispatch-vfm.cjs','dispatch-monitor.cjs','dispatch-release.cjs','check-coordination.cjs') {
+    foreach ($file in 'dispatch-vfm.cjs','dispatch-plan.cjs','dispatch-monitor.cjs','dispatch-release.cjs','check-coordination.cjs') {
         $dest = Join-Path $target $file
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $dest
         & node.exe --check $dest
