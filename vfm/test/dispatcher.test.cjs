@@ -1,0 +1,169 @@
+const assert = require('node:assert/strict');
+const { mkdtempSync, readFileSync, rmSync, rmdirSync } = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+const { atomicWrite, dispatcher, initialState, failureDelay } = require('../tools/dispatch-vfm.cjs');
+const { DispatchError, guardChanges, statusText, validateRelease } = require('../tools/dispatch-release.cjs');
+
+const sha = 'f'.repeat(40);
+const release = { commit: 'e'.repeat(40), expected: { manifest: { version: '0.1.5' } } };
+const trigger = (id, command = 'RUN') => '## TASK ' + id + '\n- Дата: 2026-12-12\n- Команда: ' + command + '\n';
+
+function fixture() {
+  const status = { task: '', qa: '', status: '<!-- handled: -->', sha };
+  const history = [];
+  let saved = initialState();
+  const local = { now: 0, live: false, answer: 'READY', report: undefined, publication: false };
+  const adapter = {
+    snapshot: async () => { if (local.offline) throw Error('offline'); return { ...status }; },
+    now: () => local.now,
+    save: state => { saved = structuredClone(state); },
+    log: (event, id) => history.push({ event, id }),
+    update: event => {
+      history.push(event);
+      if (event.completed) status.status = status.status.replace(' -->', ' ' + event.id + ' -->');
+    },
+    prepare: item => history.push({ event: 'workspace', id: item.id, sha: item.sha }),
+    alive: () => local.live,
+    recover: () => local.report,
+    launch: async item => { history.push({ event: 'launch', id: item.id }); return local.answer; },
+    release: () => release,
+    pushOrConfirm: commit => history.push({ event: 'push_or_confirm', commit }),
+    checkRelease: async () => local.publication,
+  };
+  return { local, adapter, status, history, get saved() { return structuredClone(saved); } };
+}
+
+test('new RUN, repeated ID, and QA receipt wait for real publication evidence', async () => {
+  const f = fixture();
+  f.status.task = trigger('VFM-NEW');
+  f.status.qa = '## QA VFM-QA-NEW\n- Задание: VFM-NEW';
+  const agent = dispatcher(f.adapter, f.saved);
+  assert.equal(await agent.tick(), 'PUBLISHING');
+  assert.equal(f.saved.active.phase, 'verifying');
+  assert(!f.status.status.includes('VFM-NEW'));
+  assert.equal(await agent.tick(), 'PUBLISHING');
+  f.local.publication = 1234;
+  assert.equal(await agent.tick(), 'WAITING');
+  assert.equal(await agent.tick(), 'WAITING');
+  assert.equal(f.saved.active, null);
+  assert.deepEqual(f.history.filter(entry => entry.event === 'launch'), [{ event: 'launch', id: 'VFM-NEW' }]);
+  assert.deepEqual(f.history.filter(entry => entry.event === 'qa_observed'), [{ event: 'qa_observed', id: 'VFM-QA-NEW' }]);
+  assert.deepEqual(f.history.filter(entry => entry.phase).map(entry => entry.phase), ['IN_PROGRESS', 'READY_FOR_QA', 'WAITING']);
+  assert.match(f.status.status, /VFM-NEW/);
+  assert.equal(f.history.find(entry => entry.event === 'workspace').sha, sha);
+});
+
+test('STOP persists across restart and leaves queued work untouched', async () => {
+  const f = fixture();
+  const state = f.saved;
+  state.queue.push({ id: 'VFM-OLDER', sha });
+  f.status.task = trigger('VFM-NEW') + trigger('VFM-STOP', 'STOP');
+  const agent = dispatcher(f.adapter, state);
+  assert.equal(await agent.tick(), 'STOPPED');
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'STOPPED');
+  assert.deepEqual(f.saved.queue, [{ id: 'VFM-OLDER', sha }]);
+  assert.equal(f.saved.stopped, 'VFM-STOP');
+  assert.equal(f.history.filter(entry => entry.event === 'launch').length, 0);
+});
+
+test('GitHub offline and duplicate Markdown IDs fail closed and back off', async () => {
+  const f = fixture();
+  const agent = dispatcher(f.adapter, f.saved);
+  f.local.offline = true;
+  f.status.task = trigger('VFM-NEW');
+  assert.equal(await agent.tick(), 'RETRY');
+  assert.equal(f.saved.networkAfter, 300000);
+  f.local.offline = false;
+  assert.equal(await agent.tick(), 'RETRY');
+  assert.equal(f.history.length, 1);
+  f.status.task += trigger('VFM-NEW');
+  f.local.now = 300000;
+  assert.equal(await agent.tick(), 'RETRY');
+  assert.equal(f.saved.networkAfter, 900000);
+  assert(!f.history.some(entry => entry.event === 'launch'));
+  f.local.now = 900000;
+  f.status.task = trigger('VFM-NEW');
+  assert.equal(await agent.tick(), 'PUBLISHING');
+  assert.equal(f.saved.networkFailures, 0);
+});
+
+test('limits retain accepted work and a second job through serialized restart', async () => {
+  const f = fixture();
+  f.status.task = trigger('VFM-ONE') + trigger('VFM-TWO');
+  f.local.answer = 'LIMIT';
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'RETRY');
+  assert.deepEqual(f.saved.queue, [{ id: 'VFM-TWO', sha }]);
+  assert.equal(f.saved.active.item.id, 'VFM-ONE');
+  assert.equal(f.saved.active.after, 900000);
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'RETRY');
+  assert.equal(f.history.filter(entry => entry.event === 'launch').length, 1);
+  f.local.answer = 'READY';
+  f.local.now = 900000;
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'PUBLISHING');
+  assert.equal(f.history.filter(entry => entry.event === 'launch').length, 2);
+  assert.equal(failureDelay(12, 900000), 7200000);
+});
+
+test('restart waits for an existing CLI process, then reuses its successful package', async () => {
+  const f = fixture();
+  f.status.task = trigger('VFM-CRASH');
+  const state = f.saved;
+  state.active = { item: { id: 'VFM-CRASH', sha }, phase: 'running', announced: true, failures: 0, after: 0 };
+  f.local.live = true;
+  assert.equal(await dispatcher(f.adapter, state).tick(), 'RUNNING');
+  f.local.live = null;
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'RUNNING');
+  f.local.live = false;
+  f.local.report = 'READY';
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'PUBLISHING');
+  assert(!f.history.some(entry => entry.event === 'launch'));
+  assert(f.history.some(entry => entry.event === 'push_or_confirm'));
+});
+
+test('an interrupted result without a receipt retries; moving main rebuilds the commit without another CLI', async () => {
+  const f = fixture();
+  f.status.task = trigger('VFM-CRASH');
+  const state = f.saved;
+  state.active = { item: { id: 'VFM-CRASH', sha }, phase: 'running', announced: true, failures: 0, after: 0 };
+  f.local.report = 'CRASH';
+  assert.equal(await dispatcher(f.adapter, state).tick(), 'RETRY');
+  assert.equal(f.saved.active.phase, 'accepted');
+  const originalPush = f.adapter.pushOrConfirm;
+  f.adapter.pushOrConfirm = () => { throw new DispatchError('main_advanced'); };
+  f.local.now = 300000;
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'RETRY');
+  assert.equal(f.saved.active.phase, 'packaged');
+  f.adapter.pushOrConfirm = originalPush;
+  f.local.now = 600000;
+  assert.equal(await dispatcher(f.adapter, f.saved).tick(), 'PUBLISHING');
+  assert.equal(f.history.filter(entry => entry.event === 'launch').length, 1);
+});
+
+test('persistent JSON replacement, strict publication scope and existing release validation', () => {
+  const holder = mkdtempSync(path.join(os.tmpdir(), 'vfm-dispatcher-'));
+  const name = path.join(holder, 'state.json');
+  try {
+    atomicWrite(name, { i: 1 });
+    atomicWrite(name, { i: 2 });
+    assert.deepEqual(JSON.parse(readFileSync(name, 'utf8')), { i: 2 });
+  } finally { rmSync(name, { force: true }); rmdirSync(holder); }
+  guardChanges(['vfm/app/app.js', 'vfm/releases/io.github.platinumax.vfm_0.1.4_all.ipk']);
+  for (const forbidden of ['.github/workflows/pages.yml', 'vfm/QA.md', 'vfm/.env', 'vfm/app/../outside', 'vfm/app/.gitmodules']) {
+    assert.throws(() => guardChanges([forbidden]));
+  }
+  assert.equal(validateRelease(path.resolve(__dirname, '../..'), '0.0.0').manifest.version, require('../manifest.json').version);
+});
+
+test('status updates preserve history and handled IDs', () => {
+  const before = '# Статус VFM\n\n- ID текущего задания: previous\n- Статус: **WAITING**\n- Готовность задания: 0%\n' +
+    '- Последнее обновление: old\n- Версия: 0.1.4\n\n## История\n\nСохрани меня.\n\n<!-- handled: VFM-OLD -->\n<!-- observed-qa: -->\n';
+  const after = statusText(before, { id: 'VFM-NEW', phase: 'READY_FOR_QA', percent: 100, version: '0.1.5', details: 'QA', completed: true, observed: ['VFM-QA-NEW'] });
+  const latest = statusText(after, { id: 'VFM-NEW', phase: 'WAITING', percent: 100, details: 'Ожидание' });
+  assert.match(latest, /Сохрани меня/);
+  assert.match(latest, /VFM-OLD VFM-NEW/);
+  assert.match(latest, /VFM-QA-NEW/);
+  assert.match(latest, /- Версия: 0\.1\.5/);
+  assert.equal(latest.match(/## Диспетчер Windows/g).length, 1);
+});

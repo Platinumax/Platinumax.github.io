@@ -51,13 +51,18 @@ async function read(url) {
   return response.text();
 }
 
-async function check() {
+async function snapshot() {
   const ref = JSON.parse(await read(`https://api.github.com/repos/${project}/git/ref/heads/main`));
   const sha = ref.object?.sha;
   assert.match(sha || '', /^[0-9a-f]{40}$/);
   const base = `https://raw.githubusercontent.com/${project}/${sha}/vfm`;
   const [task, qa, status] = await Promise.all(['TASK.md', 'QA.md', 'STATUS.md'].map(file => read(`${base}/${file}`)));
-  return { ...classify(task, qa, status), sha, checkedAt: new Date().toISOString() };
+  return { task, qa, status, sha, checkedAt: new Date().toISOString() };
+}
+
+async function check() {
+  const { task, qa, status, sha, checkedAt } = await snapshot();
+  return { ...classify(task, qa, status), sha, checkedAt };
 }
 
 if (require.main === module) {
@@ -67,4 +72,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { classify, check };
+module.exports = { classify, check, ledger, snapshot };
