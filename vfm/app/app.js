@@ -349,34 +349,36 @@
     }
   }
 
-  var loadingVotes = false;
   var voteTimer;
   function scheduleVotes() {
     window.clearTimeout(voteTimer);
-    voteTimer = window.setTimeout(loadVisibleVotes, 220);
+    voteTimer = window.setTimeout(loadVisibleVotes, 120);
   }
   shell.addEventListener('scroll', scheduleVotes);
+  function paintVotes(tile) {
+    var page = loadMetadata.peek(tile.voteId);
+    if (!page || !page.votes || tile.counts === page.votes) { return; }
+    tile.counts = page.votes;
+    var badge = tile.querySelector('.card-votes') || el('div', 'filmix-votes card-votes', null, tile);
+    badge.textContent = '';
+    el('span', 'likes', '▲ ' + page.votes.likes, badge).title = 'Лайки';
+    el('span', 'dislikes', '▼ ' + page.votes.dislikes, badge).title = 'Дизлайки';
+  }
   function loadVisibleVotes() {
-    if (loadingVotes) { return; }
-    var tiles = screen.querySelectorAll('.tile');
     var area = shell.getBoundingClientRect();
-    for (var i = 0; i < tiles.length; i += 1) {
-      var tile = tiles[i];
+    var visible = Array.prototype.filter.call(screen.querySelectorAll('.tile'), function (tile) {
       var bounds = tile.getBoundingClientRect();
-      if (!tile.voteUrl || bounds.bottom <= area.top || bounds.top >= area.bottom) { continue; }
-      loadingVotes = true;
-      loadMetadata(tile.voteUrl, function (page) {
-        loadingVotes = false;
-        if (page && page.votes && screen.contains(tile)) {
-          var badge = el('div', 'filmix-votes card-votes', null, tile);
-          el('span', 'likes', '▲ ' + page.votes.likes, badge).title = 'Лайки';
-          el('span', 'dislikes', '▼ ' + page.votes.dislikes, badge).title = 'Дизлайки';
-        }
-        scheduleVotes();
-      });
-      tile.voteUrl = '';
-      return;
-    }
+      return tile.voteUrl && bounds.bottom > area.top && bounds.top < area.bottom;
+    });
+    loadMetadata.visible(visible.map(function (tile) { return tile.voteId; }));
+    window.clearTimeout(voteTimer);
+    if (visible.length) { voteTimer = window.setTimeout(loadVisibleVotes, 5000); }
+    visible.forEach(function (tile) {
+      paintVotes(tile);
+      if (loadMetadata.due(tile.voteId)) {
+        loadMetadata(tile.voteUrl, scheduleVotes, false, tile.voteId);
+      }
+    });
   }
 
   function renderTiles(items, historyEntries) {
@@ -387,7 +389,7 @@
       var key = entry ? 'history-' + index : 'item-' + item.id;
       var node = button(shelf, key, '', function () { details(item, entry); }, 'tile');
       poster(item, node);
-      if (item.page) { node.voteUrl = item.page; }
+      if (item.page) { node.voteUrl = item.page; node.voteId = item.id; paintVotes(node); }
       var text = el('div', 'tile-text', null, node);
       el('b', '', item.title, text);
       if (entry) {
@@ -455,7 +457,7 @@
         current.description = page.description;
         current.votes = page.votes;
         if ((page.description || page.votes) && view === current) { render(focusKey()); }
-      }, true);
+      }, true, item.id);
     }
     if (item.example && !current.tracks) { current.tracks = demoTracks(item); }
     if (!current.tracks && !current.waiting && !current.error) {
@@ -548,6 +550,7 @@
     document.getElementById('boot-alert').setAttribute('hidden', 'hidden');
     title('Диагностика', 'Проверка соединения с Filmix и воспроизведения на телевизоре.');
     var row = el('div', 'row', null, screen);
+    if (api.diagnostic()) { el('p', '', 'Последний вход · ' + api.diagnostic(), screen); }
     var test = button(row, 'test-network', view.waiting ? 'Проверка…' : 'Проверить Filmix', function () {
       var current = view; current.waiting = true; current.result = ''; render('test-network');
       api.catalog('', 1, function (error) {

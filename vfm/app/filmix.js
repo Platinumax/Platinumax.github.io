@@ -34,9 +34,9 @@
   function xhrTransport(spec, callback) {
     var headers = { Accept: 'application/json' };
     Object.keys(spec.headers || {}).forEach(function (name) { headers[name] = spec.headers[name]; });
-    // Avoid replaying cached challenges or rotated sessions on legacy WebKit.
+    // Avoid replaying cached rotated sessions on legacy WebKit.
     var path = spec.path;
-    if (path === '/request-token' || path.indexOf('/refresh?') === 0) {
+    if (path.indexOf('/refresh?') === 0) {
       path += (path.indexOf('?') < 0 ? '?' : '&') + '_=' + Date.now() + '-' + (++sequence);
     }
     requestText(base + path, spec.method, headers, spec.body, 12000, function (error, body, status) {
@@ -44,6 +44,7 @@
         if (error.status === 400 && spec.path.indexOf('/refresh?') === 0 && rejectsSession(body)) {
           error = failure('signin', 400);
         }
+        if (spec.path === '/auth') { error.format = responseFormat(body); }
         callback(error);
         return;
       }
@@ -53,6 +54,15 @@
       catch (error) { callback(failure('response', status)); return; }
       callback(null, data, status);
     });
+  }
+
+  function responseFormat(body) {
+    if (!body) { return 'пустой ответ'; }
+    if (body.length > 16384) { return 'большой ответ'; }
+    try {
+      var parsed = JSON.parse(body);
+      return parsed && typeof parsed.error_code === 'number' ? 'JSON с кодом ошибки' : 'JSON';
+    } catch (ignore) { return 'не JSON'; }
   }
 
   function rejectsSession(body) {
@@ -82,11 +92,18 @@
     var epoch = 0;
     var pendingRefresh = null;
     var signingIn = false;
+    var diagnostic = '';
 
     function request(label, spec, done) {
       var started = Date.now();
       log(label, 'Запрос отправляется · api.filmix.tv');
       transport(spec, function (error, data, status) {
+        if (spec.path === '/request-token' || spec.path === '/auth') {
+          var auth = spec.path === '/auth';
+          var valid = data && hasSecret(auth ? data.accessToken : data.token);
+          diagnostic += (auth ? ' → POST auth ' : 'GET request-token ') + networkResult(error, status) +
+            (error ? (error.format ? ' · ' + error.format : '') : valid ? ' · OK' : ' · нет обязательного поля');
+        }
         log(label, networkResult(error, status) + ' · ' + (Date.now() - started) + ' мс');
         done(error, data);
       });
@@ -133,6 +150,7 @@
     }
 
     return {
+      diagnostic: function () { return diagnostic; },
       account: function () { return access ? 'active' : pendingRefresh ? 'restoring' : session ? 'saved' : 'guest'; },
       profile: function () {
         return { name: session && typeof session.login === 'string' && session.login || 'Filmix',
@@ -146,6 +164,7 @@
         if (!login || !password) { done(failure('credentials')); return; }
         if (signingIn) { done(failure('busy')); return; }
         signingIn = true;
+        diagnostic = session ? 'Сохранённый сеанс · ' : 'Гость · ';
         var current = ++epoch;
         pendingRefresh = null;
         function finish(error) {
@@ -227,44 +246,52 @@
     var keys = [];
     var pending = {};
     var queue = [];
-    var active = false;
+    var active = 0;
     var timer = null;
     var nextStart = 0;
 
     function run() {
-      if (active || timer !== null || !queue.length) { return; }
+      if (active >= 2 || timer !== null || !queue.length) { return; }
       var wait = nextStart - Date.now();
       if (wait > 0) {
         timer = setTimeout(function () { timer = null; run(); }, wait);
         return;
       }
       var job = queue.shift();
-      active = true;
-      nextStart = Date.now() + 1500;
+      active += 1;
+      nextStart = Date.now() + 400;
       log('Карточка Filmix', 'Запрос отправляется · filmix.gg');
       requestText(job.url, 'GET', {}, null, 7000, function (error, body, status) {
         log('Карточка Filmix', networkResult(error, status));
         if (error && error.status === 429) { nextStart = Date.now() + 45000; }
         var page = null;
-        if (!error && body && body.length <= 1200000) {
-          page = { description: synopsisText(body), votes: votes(body) };
-          if (!cache[job.url]) { keys.push(job.url); }
-          cache[job.url] = { page: page, until: Date.now() + 15 * 60 * 1000 };
-          if (keys.length > 72) { delete cache[keys.shift()]; }
+        var id = job.id;
+        var old = cache[id] && cache[id].page;
+        var valid = !error && body && body.length <= 1200000;
+        var counts = valid && votes(body);
+        var description = valid && synopsisText(body);
+        if (counts || description || old) {
+          page = { description: description || (old && old.description) || '',
+            votes: counts || (old && old.votes) || null };
         }
-        active = false;
-        delete pending[job.url];
+        if (!cache[id]) { keys.push(id); }
+        cache[id] = { page: page, until: Date.now() + (counts ? 300000 : 60000) };
+        if (keys.length > 144) { delete cache[keys.shift()]; }
+        active -= 1;
+        delete pending[id];
         job.listeners.forEach(function (done) { done(page); });
         run();
       });
     }
 
-    return function (url, done, priority) {
+    function load(url, done, priority, id) {
+      id = core.integer(id) || url;
       if (!/^https:\/\/filmix\.gg\/(?:film|seria|mults|multser)\/[a-z0-9_/-]+\.html$/i.test(url)) { done(null); return; }
-      if (cache[url] && cache[url].until > Date.now()) { done(cache[url].page); return; }
-      if (pending[url]) {
-        var existing = pending[url];
+      if (cache[id] && cache[id].until > Date.now()) { done(cache[id].page); return; }
+      if (pending[id]) {
+        var existing = pending[id];
         if (priority && queue.indexOf(existing) >= 0) {
+          existing.priority = true;
           queue.splice(queue.indexOf(existing), 1);
           queue.unshift(existing);
         }
@@ -272,12 +299,24 @@
         else { done(null); }
         return;
       }
-      if (!priority && queue.length >= 2) { done(null); return; }
-      var job = { url: url, listeners: [done] };
-      pending[url] = job;
+      if (queue.length >= (priority ? 8 : 4)) { done(null); return; }
+      var job = { id: id, priority: priority, url: url, listeners: [done] };
+      pending[id] = job;
       if (priority) { queue.unshift(job); } else { queue.push(job); }
       run();
+    }
+    load.peek = function (id) { return cache[id] && cache[id].page; };
+    load.due = function (id) {
+      return !pending[id] && (!cache[id] || cache[id].until <= Date.now()) && queue.length < 4;
     };
+    load.visible = function (ids) {
+      queue = queue.filter(function (job) {
+        if (job.priority || ids.indexOf(job.id) >= 0) { return true; }
+        delete pending[job.id];
+        return false;
+      });
+    };
+    return load;
   }
 
   return { create: create, transport: xhrTransport, createMetadata: createMetadata, synopsisText: synopsisText, votes: votes };
