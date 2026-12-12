@@ -5,8 +5,8 @@
 ## Установка VFM 0.1.0
 
 1. В Homebrew Channel откройте настройки и выберите добавление репозитория.
-2. Введите `https://raw.githubusercontent.com/Platinumax/Platinumax.github.io/main/vfm/apps.json`, обновите каталог и установите **VFM**. Планируемый адрес Pages — `https://platinumax.github.io/vfm/apps.json`.
-3. Если Homebrew Channel не получает каталог с телевизора, скачайте [IPK](https://raw.githubusercontent.com/Platinumax/Platinumax.github.io/main/vfm/releases/io.github.platinumax.vfm_0.1.0_all.ipk) на компьютер и установите его в webOS Dev Manager через **Install → From file** либо официальным `ares-install -d <имя-телевизора> <путь-к-ipk>` для уже подключённого телевизора.
+2. Введите `https://platinumax.github.io/vfm/apps.json`, обновите каталог и установите **VFM**. Также доступен [резервный каталог GitHub Raw](https://raw.githubusercontent.com/Platinumax/Platinumax.github.io/main/vfm/apps.json).
+3. Если Homebrew Channel не получает каталог с телевизора, скачайте [IPK](https://platinumax.github.io/vfm/releases/io.github.platinumax.vfm_0.1.0_all.ipk) на компьютер и установите его в webOS Dev Manager через **Install → From file** либо официальным `ares-install -d <имя-телевизора> <путь-к-ipk>` для уже подключённого телевизора.
 
 Сначала откройте **Каталог**, выберите карточку, затем **Смотреть**. В **Поиске** введите название и нажмите **Найти**. Категории и жанры фильтруют текущую страницу. В **Диагностике** доступны проверка Filmix и два локальных клипа H.264/AAC.
 
