@@ -7,6 +7,7 @@ const { gunzipSync } = require('node:zlib');
 
 const root = path.resolve(__dirname, '..');
 const base = new URL('https://platinumax.github.io/vfm/');
+const rawBase = new URL('https://raw.githubusercontent.com/Platinumax/Platinumax.github.io/main/vfm/');
 const catalog = require('../apps.json');
 const manifest = require('../manifest.json');
 const app = require('../app/appinfo.json');
@@ -22,11 +23,14 @@ assert.equal(manifest.type, app.type);
 assert.match(manifest.ipkHash.sha256, /^[0-9a-f]{64}$/);
 
 function publicRelative(url) {
-  const target = new URL(url);
-  assert.equal(target.origin, base.origin);
-  assert(target.pathname.startsWith(base.pathname));
-  return target.pathname.slice(base.pathname.length);
+  const target = new URL(url, base);
+  const host = [base, rawBase].find(item => target.origin === item.origin && target.pathname.startsWith(item.pathname));
+  assert(host, `Unexpected public URL: ${target.href}`);
+  return target.pathname.slice(host.pathname.length);
 }
+
+assert.equal(new URL(manifest.ipkUrl, rawBase).origin, rawBase.origin);
+assert.equal(new URL(entry.fullDescriptionUrl, rawBase).origin, rawBase.origin);
 
 const location = path.join(root, publicRelative(manifest.ipkUrl));
 const ipk = readFileSync(location);
