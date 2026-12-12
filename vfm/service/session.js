@@ -2,6 +2,7 @@
 
 var transport = require('./transport');
 var player = require('./player');
+var catalog = require('./catalog');
 
 function create(send, store) {
   var jar = transport.cookieJar(store.read());
@@ -68,6 +69,9 @@ function create(send, store) {
 
   return {
     signIn: signIn,
+    catalog: function (data, respond) {
+      catalog.load(send, data, respond);
+    },
     videos: function (data, respond) {
       if (busy) { respond(report(false, 'busy')); return; }
       if (!transport.authenticated(jar)) { respond(report(false, 'signin')); return; }

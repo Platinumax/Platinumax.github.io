@@ -1,0 +1,34 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const catalog = require('../service/catalog');
+
+test('Filmix.gg catalogue routes keep category, genre and page on the same host', () => {
+  assert.deepEqual(catalog.selection({ page: 1 }), { route: '/' });
+  assert.deepEqual(catalog.selection({ page: 2, category: 's7', genre: 'web-drama' }), { route: '/seria/drama/pages/2/' });
+  assert.equal(catalog.selection({ page: 1, genre: 'web-../unsafe' }), null);
+  assert.equal(catalog.selection({ page: 0 }), null);
+});
+
+test('Website search gets title results and reads the website pagination callback', async () => {
+  const response = await new Promise(resolve => {
+    catalog.load((jar, route, fields, done, referer) => {
+      assert.equal(route, '/engine/ajax/sphinx_search.php');
+      assert.equal(fields.story, 'Диспетчер');
+      assert.equal(fields.search_start, '0');
+      assert.equal(referer, '/search/' + encodeURIComponent('Диспетчер'));
+      done(null, 200, '<section><article class="shortstory" data-id="179344">Фильм</article><script>res_count=18</script>' +
+        '<div class="navigation"><a onclick="list_submit2(2)">2</a></div></section>');
+    }, { query: 'Диспетчер', page: 1 }, resolve);
+  });
+  assert.equal(response.next, true);
+  assert.equal(response.ok, true);
+  assert.match(response.cards, /data-id="179344"/);
+  assert.doesNotMatch(response.cards, /<script>/);
+});
+
+test('An empty verified search can be displayed while an unrecognized page fails', async () => {
+  const call = body => new Promise(resolve => catalog.load((jar, route, fields, done) =>
+    done(null, 200, body), { query: 'query', page: 1 }, resolve));
+  assert.equal((await call('<script>var res_count=0;</script>')).empty, true);
+  assert.equal((await call('<h1>Unexpected page</h1>')).ok, false);
+});

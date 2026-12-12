@@ -8,7 +8,7 @@
   var boot = window.VFMStart;
   var storage;
   try { storage = core.makeStorage(window.localStorage); } catch (error) { storage = core.makeStorage(null); }
-  var api = window.VFMSiteAccount.attach(filmix.create(filmix.transport, storage, log), log);
+  var api = window.VFMSiteAccount.attach(filmix.create(filmix.transport, storage, log), log, storage);
   var loadMetadata = filmix.createMetadata(log, storage);
   var view = { name: 'catalog', page: 1, category: '', genre: '', query: '' };
   var stack = [];
@@ -48,6 +48,7 @@
     if (error.code === 'timeout') { return 'Filmix не ответил вовремя. Повторите попытку.'; }
     if (error.code === 'network') { return 'Нет доступа к Filmix по HTTPS. Проверьте сеть и дату телевизора. Подробности в диагностике.'; }
     if (error.code === 'credentials') { return 'Введите логин и пароль Filmix.'; }
+    if (error.code === 'search_short') { return 'Введите не менее двух символов для поиска.'; }
     if (error.code === 'busy') { return 'Запрос входа уже выполняется.'; }
     if (error.code === 'service') { return 'Служба входа VFM недоступна. Проверьте установку IPK или выберите вход через ТВ API.'; }
     if (error.code === 'storage') { return 'Не удалось удалить сохранённый сеанс с телевизора.'; }
@@ -203,7 +204,7 @@
           seen[item.id] = true;
           return true;
         });
-        current.result = { items: existing.concat(unique), next: result.next };
+        current.result = { items: existing.concat(unique), next: result.next, cached: result.cached };
         current.page = page;
         if (replace || !current.firstPage) { current.firstPage = page; }
         current.genres = current.genres || [];
@@ -313,11 +314,17 @@
         button(genres, 'genre-' + (genre.id || 'all'), genre.label, function () {
           current.pickingGenre = false;
           if (current.genre === genre.id) { render('genres'); return; }
-          current.genre = genre.id; resetCatalog('genres');
+          current.genre = genre.id;
+          if (!current.category && genre.section && !isSearch) { current.category = genre.section; }
+          resetCatalog('genres');
         }, 'chip' + (current.genre === genre.id ? ' active' : ''));
       });
     }
     var items = current.result.items;
+    if (current.result.cached) {
+      notice(screen, 'Показан сохранённый каталог. Нажмите «Обновить каталог», чтобы проверить соединение.');
+      button(screen, 'refresh-catalog', 'Обновить каталог', function () { resetCatalog('refresh-catalog'); });
+    }
     if (!items.length) { notice(screen, 'Нет карточек по этим условиям. Попробуйте изменить поиск или фильтры.'); }
     else { renderTiles(items); }
 

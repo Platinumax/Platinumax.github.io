@@ -1,7 +1,7 @@
 (function (window) {
   'use strict';
 
-  function attach(mobile, log) {
+  function attach(mobile, log, storage) {
     if (typeof window.PalmServiceBridge !== 'function') { return mobile; }
     var siteState = 'guest';
     var siteRemembered = false;
@@ -18,14 +18,16 @@
         finished = true;
         window.clearTimeout(timer);
         if (bridge) { bridge.onservicecallback = null; }
-        if (result) {
+        if (result && method !== 'catalog') {
           siteRemembered = result.remembered === true;
           siteState = result.active === true ? 'active' : siteRemembered ? 'saved' : 'guest';
         }
         var status = result && result.status;
         siteDiagnostic = method === 'signIn' ? 'Filmix.gg · ' + (status ? 'HTTP ' + status + ' · ' : '') +
           (error ? 'вход не выполнен' : 'сеанс проверен') : siteDiagnostic;
-        if (method === 'videos') {
+        if (method === 'catalog') {
+          log('Каталог Filmix.gg', error ? 'Код: ' + error.code + (status ? ' · HTTP ' + status : '') : 'Карточки получены от сайта');
+        } else if (method === 'videos') {
           var phase = result && result.phase === 'card' ? ' · карточка' : result && result.phase === 'player' ? ' · плеер' : '';
           log('Источники Filmix.gg', error ? 'Код: ' + error.code + (status ? ' · HTTP ' + status : '') + phase : 'Получены от сайта');
         } else if (method !== 'status' || error || siteRemembered) {
@@ -39,7 +41,7 @@
           var result;
           try { result = JSON.parse(raw); } catch (ignore) { finish({ code: 'service' }); return; }
           if (!result || result.returnValue !== true) { finish({ code: 'service' }); return; }
-          var code = /^(busy|credentials|http|locked|network|playlist|response|signin|storage|timeout)$/.test(result.code) ? result.code : 'response';
+          var code = /^(busy|credentials|http|locked|network|playlist|response|search_short|signin|storage|timeout)$/.test(result.code) ? result.code : 'response';
           finish(result.ok === true ? null : { code: code, status: result.status || 0 }, result);
         };
         bridge.call('luna://io.github.platinumax.vfm.session/' + method, JSON.stringify(data));
@@ -89,7 +91,7 @@
         mobile.logout();
         done(null);
       },
-      catalog: mobile.catalog,
+      catalog: window.VFMSiteCatalog.create(call, mobile.catalog, storage),
       videos: function (id, done, card) {
         if (siteState !== 'active' || !card || !card.page) { mobile.videos(id, done); return; }
         call('videos', { id: id, page: card.page }, function (error, result) {
