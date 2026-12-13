@@ -12,10 +12,15 @@ function profileName(html) {
   } catch (error) { return ''; }
 }
 
+function groupIn(html) {
+  var group = /\b(?:var\s+)?dle_group\s*=\s*['"]?(\d{1,3})\b/.exec(html);
+  return group ? Number(group[1]) : null;
+}
+
 function profile(html) {
   var viewer = /\bvar\s+user_data\s*=\s*\{([^{}]{1,2200})\}/.exec(html);
-  var group = /\b(?:var\s+)?dle_group\s*=\s*['"]?(\d{1,3})\b/.exec(html);
-  if (!viewer || !group || Number(group[1]) === 5) { return null; }
+  var group = groupIn(html);
+  if (!viewer || group === null || group === 5) { return null; }
   function flag(name) {
     var match = new RegExp('\\b' + name + '\\s*:\\s*([01])\\b').exec(viewer[1]);
     return match ? match[1] === '1' : null;
@@ -27,4 +32,5 @@ function profile(html) {
   return { name: profileName(html), plan: loyal ? 'loyal' : plus ? 'pro_plus' : pro ? 'pro' : 'free', pro: pro, proPlus: plus, loyal: loyal };
 }
 
+profile.isGuest = function (html) { return groupIn(html) === 5; };
 module.exports = profile;

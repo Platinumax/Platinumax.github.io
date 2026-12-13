@@ -5,6 +5,8 @@ const createSession = require('../service/session');
 const traceApi = require('../service/trace');
 
 const authCookies = ['dle_user_id=a', 'dle_password=b', 'dle_hash=c'].map(cookie => cookie + '; Path=/; Secure; HttpOnly');
+const accountPage = '<header id="header"><a href="/profile/test-user/">Профиль</a></header>' +
+  '<script>var dle_group = 4; var user_data = {is_user_pro: 0, is_user_pro_plus: 0, is_user_loyal: 0};</script>';
 
 test('Filmix transport decodes both actual encodings of catalogue markup', () => {
   const windows = Buffer.from('c4e8f1efe5f2f7e5f0', 'hex');
@@ -60,18 +62,39 @@ test('website login verifies the server session, restores it from storage and re
       return;
     }
     assert(authenticated(jar));
-    done(null, 200, '{"type":"success"}');
+    assert.equal(route, '/film/');
+    done(null, 200, accountPage);
   }
   const invoke = (session, method, data = {}) => new Promise(resolve => session[method](data, resolve));
   const login = await invoke(createSession(request, store), 'signIn', { login: 'test-user', password: 'test-password' });
-  assert.deepEqual(routes, ['/', '/engine/ajax/user_auth.php', '/api/notifications/get']);
+  assert.deepEqual(routes, ['/', '/engine/ajax/user_auth.php', '/film/']);
   assert.deepEqual(login, { ok: true, active: true, remembered: true, code: '', status: 200 });
   assert(authenticated(saved));
   assert(!JSON.stringify(saved).includes('test-password'));
   const relaunched = createSession(request, store);
   assert((await invoke(relaunched, 'status')).active);
+  const beforeProfile = routes.length;
+  assert.equal((await invoke(relaunched, 'profile')).profile.name, 'test-user');
+  assert.equal(routes.length, beforeProfile);
   assert.deepEqual(await invoke(relaunched, 'logout'), { ok: true, active: false, remembered: false, code: '', status: 0 });
   assert.equal(saved, null);
+});
+
+test('profile outage preserves a saved session and explicit guest markup expires it', async () => {
+  const saved = cookieJar();
+  updateCookies(saved, authCookies);
+  let status = 503;
+  let removed = false;
+  const session = createSession((jar, route, fields, done) => {
+    assert.equal(route, '/film/');
+    done(null, status, status === 200 ? '<script>var dle_group = 5;</script>' : 'Service unavailable');
+  }, { read: () => saved, remove: () => { removed = true; return true; } });
+  const check = () => new Promise(resolve => session.status({}, resolve));
+  assert.equal((await check()).remembered, true);
+  assert.equal(removed, false);
+  status = 200;
+  assert.equal((await check()).code, 'signin');
+  assert(removed);
 });
 
 test('HTTP 200 without AUTHORIZED cannot create or replace a session', async () => {
@@ -96,7 +119,7 @@ test('a restarted webOS service revalidates its saved session before requesting 
   const api = createSession((jar, path, fields, reply, referer) => {
     assert(authenticated(jar));
     routes.push(path.split('?')[0]);
-    if (path === '/api/notifications/get') { reply(null, 200, '{"type":"success"}'); return; }
+    if (path === '/film/') { reply(null, 200, accountPage); return; }
     if (path === route) {
       reply(null, 200, 'var user_data = {is_user_pro: 0, is_user_pro_plus: 0, is_user_loyal: 0};');
       return;
@@ -107,5 +130,5 @@ test('a restarted webOS service revalidates its saved session before requesting 
   }, store);
   const reply = await new Promise(resolve => api.videos({ id: 179344, page: 'https://filmix.gg' + route }, resolve));
   assert.equal(reply.code, 'locked');
-  assert.deepEqual(routes, ['/api/notifications/get', route, '/api/movies/player-data']);
+  assert.deepEqual(routes, ['/film/', route, '/api/movies/player-data']);
 });

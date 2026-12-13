@@ -9,6 +9,7 @@ function create(send, store) {
   var jar = transport.cookieJar(store.read());
   var remembered = transport.authenticated(jar);
   var active = false;
+  var activeProfile = null;
   var busy = false;
 
   function report(ok, code, status) {
@@ -17,6 +18,7 @@ function create(send, store) {
 
   function remove() {
     active = false;
+    activeProfile = null;
     jar = transport.cookieJar();
     var removed = store.remove();
     remembered = !removed && remembered;
@@ -24,12 +26,13 @@ function create(send, store) {
   }
 
   function check(cookies, done) {
-    send(cookies, '/api/notifications/get', { page: '1' }, function (error, status, body) {
+    send(cookies, '/film/', null, function (error, status, body) {
       if (error) { done(error.message === 'timeout' ? 'timeout' : 'network'); return; }
       if (status === 401 || status === 403 || !transport.authenticated(cookies)) { done('signin', status); return; }
       if (status !== 200) { done('http', status); return; }
-      try { done(JSON.parse(body).type === 'success' ? '' : 'response', status); }
-      catch (ignore) { done('response', status); }
+      if (readProfile.isGuest(body)) { done('signin', status); return; }
+      var profile = readProfile(body);
+      done(profile ? '' : 'response', status, profile);
     });
   }
 
@@ -55,9 +58,10 @@ function create(send, store) {
         if (loginError) { done(loginError.message === 'timeout' ? 'timeout' : 'network'); return; }
         if (loginStatus !== 200) { done('http', loginStatus); return; }
         if (body.trim() !== 'AUTHORIZED' || !transport.authenticated(next)) { done('signin', loginStatus); return; }
-        check(next, function (code, checkStatus) {
+        check(next, function (code, checkStatus, profile) {
           if (!code) {
             active = true;
+            activeProfile = profile;
             jar = next;
             remembered = store.write(jar);
           }
@@ -75,16 +79,10 @@ function create(send, store) {
     },
     facets: function (data, respond) { catalog.facets(send, respond); },
     profile: function (data, respond) {
-      if (!active || !transport.authenticated(jar)) { respond(report(false, 'signin')); return; }
-      var viewed = jar;
-      send(transport.cookieJar(viewed), '/film/', null, function (error, status, body) {
-        if (viewed !== jar || !active) { respond(report(false, 'signin')); return; }
-        if (error || status !== 200) { respond(report(false, error ? 'network' : 'http', status)); return; }
-        var profile = readProfile(body);
-        var result = report(!!profile, profile ? '' : 'response', status);
-        if (profile) { result.profile = profile; }
-        respond(result);
-      });
+      if (!active || !activeProfile || !transport.authenticated(jar)) { respond(report(false, 'signin')); return; }
+      var result = report(true, '', 200);
+      result.profile = activeProfile;
+      respond(result);
     },
     videos: function (data, respond) {
       if (busy) { respond(report(false, 'busy')); return; }
@@ -148,12 +146,13 @@ function create(send, store) {
         if (next < manifests.length) { start(); }
       }
       if (active) { loadPage(route, 2); return; }
-      check(jar, function (code, status) {
+      check(jar, function (code, status, profile) {
         if (code) {
           if (code === 'signin') { remove(); }
           done(code, status);
         } else {
           active = true;
+          activeProfile = profile;
           loadPage(route, 2);
         }
       });
@@ -165,11 +164,12 @@ function create(send, store) {
         respond(report(true)); return;
       }
       busy = true;
-      check(jar, function (code, status) {
+      check(jar, function (code, status, profile) {
         busy = false;
         if (code === 'signin') { remove(); }
         if (!code) {
           active = true;
+          activeProfile = profile;
           remembered = store.write(jar);
         }
         respond(report(!code, code, status));

@@ -804,8 +804,8 @@
 
   function showExamples() { title('Проверка плеера', 'Тестовые клипы встроены в приложение и работают без сети.'); renderTiles(examples); }
 
-  function restoreSession() {
-    if (api.account() !== 'saved') { return; }
+  function restoreSession(force) {
+    if (force !== true && api.account() !== 'saved') { return; }
     restoreError = null;
     api.refresh(function (error) {
       if (error && error.code === 'cancelled') { return; }
@@ -832,12 +832,13 @@
         el('p', 'caption', 'Вы вошли. ' + profile.name + ' · ' + profile.subscription, screen);
         if (profile.website) {
           notice(screen, 'Вход на Filmix.gg подтверждён. VFM запрашивает доступное качество у сайта.');
+          button(screen, 'check-session', 'Проверить сеанс', function () { restoreSession(true); });
         } else { notice(screen, 'Управление подпиской в VFM недоступно. Используйте сайт Filmix.'); }
         if (!api.remembered()) { notice(screen, 'Сеанс действует до закрытия VFM. Сохранить его для следующего запуска не удалось.'); }
       } else if (state === 'restoring') { notice(screen, 'Проверяем сохранённый сеанс Filmix…'); }
       else { button(screen, 'recover-session', 'Восстановить сеанс', restoreSession, 'button primary'); }
-      if (api.supportsSite && !api.profile().website && state !== 'restoring') {
-        button(screen, 'link-website', 'Войти через Filmix.gg', function () {
+      if (api.supportsSite && (!api.profile().website || state === 'saved') && state !== 'restoring') {
+        button(screen, 'link-website', api.profile().website ? 'Войти заново' : 'Войти через Filmix.gg', function () {
           current.websiteForm = true; current.mobileLogin = false; current.notice = ''; current.failed = false;
           render('login');
         });
