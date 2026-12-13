@@ -134,7 +134,7 @@ test('continuous scroll, cancellation, delayed paint, rebuild and cold cache', t
   const tile = id => ({voteId: id, voteUrl: 'https://filmix.gg/film/' + id + '.html',
     getBoundingClientRect: bounds, querySelector() { return this.badge; }});
   let tiles = [tile(1), tile(2)];
-  const ctx = {window: {setTimeout, clearTimeout}, loadMetadata: create(), api: {},
+  const ctx = {window: {setTimeout, clearTimeout}, document: {hidden: false}, loadMetadata: create(), api: {},
     shell: {getBoundingClientRect: bounds, addEventListener: (_, fn) => { scroll = fn; }},
     screen: {querySelectorAll: () => tiles},
     el(tag, cls, value, parent) {
@@ -142,7 +142,7 @@ test('continuous scroll, cancellation, delayed paint, rebuild and cold cache', t
       return parent[cls] = {value};
     }};
   const src = require('node:fs').readFileSync(require.resolve('../app/app.js'), 'utf8');
-  require('node:vm').runInNewContext(src.slice(src.indexOf('var voteTimer;'), src.indexOf('function renderTiles')), ctx);
+  require('node:vm').runInNewContext(src.slice(src.indexOf('var voteScan = null;'), src.indexOf('function renderTiles')), ctx);
   const move = () => { for (let i = 0; i < 4; i++) { scroll(); t.mock.timers.tick(30); } };
   move();
   assert.equal(sent.length, 1);

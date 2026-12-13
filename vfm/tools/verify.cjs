@@ -83,7 +83,7 @@ const serviceMetadata = require('../service/services.json');
 assert.equal(service.version, app.version);
 assert.equal(serviceMetadata.id, service.name);
 const servicePrefix = 'usr/palm/services/' + service.name + '/';
-for (const file of ['package.json', 'services.json', 'service.js', 'session.js', 'store.js', 'transport.js', 'catalog.js', 'account.js', 'player.js', 'trace.js', 'hosts.js', 'sites.js', 'isrg-root-x1.pem', 'THIRD_PARTY.md']) {
+for (const file of ['package.json', 'services.json', 'service.js', 'session.js', 'store.js', 'transport.js', 'catalog.js', 'account.js', 'player.js', 'rating.js', 'trace.js', 'hosts.js', 'sites.js', 'isrg-root-x1.pem', 'THIRD_PARTY.md']) {
   const packaged = contents.get(servicePrefix + file);
   assert(packaged && packaged.equals(readFileSync(path.join(root, 'service', file))), 'Invalid service asset: ' + file);
   if (file.endsWith('.js')) acorn.parse(packaged.toString(), { ecmaVersion: 5 });

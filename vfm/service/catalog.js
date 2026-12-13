@@ -52,23 +52,16 @@ function selection(data) {
 }
 
 function facets(send, respond) {
-  var choices = { countries: [], translation: [] };
-  var pending = 2;
-  Object.keys(choices).forEach(function (type) {
-    send(transport.cookieJar(), '/api/v2/category-filters', { type: type, 'fd[s][999]': 'Фильмы' }, function (error, status, body) {
-      if (!error && status === 200) {
-        var data;
-        try { data = JSON.parse(body); } catch (ignore) { data = null; }
-        if (data && typeof data === 'object' && !Array.isArray(data)) {
-          choices[type] = Object.keys(data).filter(function (key) {
-            return /^f\d{1,4}$/.test(key) && typeof data[key] === 'string' && data[key].length > 0 && data[key].length <= 100;
-          }).slice(0, 256).map(function (key) { return { id: key.slice(1), name: data[key] }; });
-        }
-      }
-      pending -= 1;
-      if (!pending) { respond({ ok: !!(choices.countries.length || choices.translation.length), code: 'response', choices: choices }); }
-    }, '/film/');
-  });
+  send(transport.cookieJar(), '/api/v2/category-filters', { type: 'countries', 'fd[s][999]': 'Фильмы' }, function (error, status, body) {
+    if (error || status !== 200) { respond({ ok: false, status: status, code: error ? 'network' : 'http' }); return; }
+    var data;
+    try { data = JSON.parse(body); } catch (ignore) { data = null; }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) { respond({ ok: false, code: 'response' }); return; }
+    var countries = Object.keys(data).filter(function (key) {
+      return /^f\d{1,4}$/.test(key) && typeof data[key] === 'string' && data[key].length > 0 && data[key].length <= 100;
+    }).slice(0, 256).map(function (key) { return { id: key.slice(1), name: data[key] }; });
+    respond({ ok: !!countries.length, code: 'response', choices: { countries: countries } });
+  }, '/film/');
 }
 
 function searchRequest(query, page, minYear, maxYear) {
@@ -103,7 +96,7 @@ function load(send, data, respond) {
   if (!request) { respond({ ok: false, code: 'catalog_options' }); return; }
   if (request.shortQuery) { respond({ ok: false, code: 'search_short' }); return; }
   var home = request.route === '/' && !request.fields && !data.yearFrom && !data.yearTo && !data.sort &&
-    !data.qualityMin && !data.translation && typeof data.scoreAbove !== 'number';
+    !data.qualityMin && !data.releaseType && !data.translation && typeof data.scoreAbove !== 'number';
   send(transport.cookieJar(), request.route, request.fields || null, function (error, status, html) {
     if (error) { respond({ ok: false, code: error.message === 'timeout' ? 'timeout' : 'network' }); return; }
     if (status !== 200) { respond({ ok: false, code: 'http', status: status }); return; }

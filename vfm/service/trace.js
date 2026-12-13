@@ -10,7 +10,7 @@
   function safeAddress(host, route) {
     var path = route.split('?')[0];
     var allowed = host !== 'api.filmix.tv' ?
-      /^\/$|^\/(film|seria|mults|multser)(?:\/[a-z0-9_-]+)*(?:\/|\.html)?$|^\/engine\/ajax\/(user_auth|sphinx_search)\.php$|^\/api\/(notifications\/get|movies\/player-data|v2\/category-filters)$/i :
+      /^\/$|^\/(film|seria|mults|multser)(?:\/[a-z0-9_-]+)*(?:\/|\.html)?$|^\/engine\/ajax\/(user_auth|sphinx_search|rating)\.php$|^\/api\/(notifications\/get|movies\/player-data|v2\/category-filters)$/i :
       /^\/api-fx\/(request-token|auth|refresh|list|user\/logout|post\/\d+\/video-links)$/;
     var query = route.slice(path.length);
     if (path === '/api/movies/player-data' && /^\?t=\d{1,16}$/.test(query)) { path += query; }

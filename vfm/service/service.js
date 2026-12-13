@@ -31,7 +31,7 @@ function sessionFor(host) {
 
 var sites = createSites(send, createStore(location, 'filmix-sites.json'), sessionFor);
 
-['signIn', 'catalog', 'facets', 'profile', 'videos', 'status', 'logout', 'trace', 'siteSettings'].forEach(function (method) {
+['signIn', 'catalog', 'facets', 'profile', 'videos', 'rating', 'status', 'logout', 'trace', 'siteSettings'].forEach(function (method) {
   service.register(method, function (message) {
     if (message.sender !== appId || message.isSubscription) {
       message.respond({ returnValue: false, errorText: 'Forbidden' });

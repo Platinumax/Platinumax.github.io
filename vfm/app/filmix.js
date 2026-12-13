@@ -315,6 +315,14 @@
       return null;
     }
 
+    function storeVotes(id, votes, until) {
+      if (!votes || !core.integer(id)) { return; }
+      pairs = pairs.filter(function (row) { return row[0] !== id; });
+      pairs.push([id, votes.likes, votes.dislikes, until]);
+      if (pairs.length > 144) { pairs.shift(); }
+      if (storage) { storage.set('votes', pairs); }
+    }
+
     function run() {
       if (active >= 2 || timer !== null || !queue.length) { return; }
       var wait = nextStart - Date.now();
@@ -323,6 +331,7 @@
         return;
       }
       var job = queue.shift();
+      var started = Date.now();
       active += 1;
       nextStart = Date.now() + 400;
       log('Карточка Filmix', 'Запрос отправляется · ' + job.url.split('/')[2]);
@@ -340,18 +349,15 @@
         var valid = !error && body && body.length <= 1200000;
         var counts = valid && votes(body);
         var description = valid && synopsisText(body);
+        var recordedAt = cache[id] && cache[id].recordedAt || 0;
+        if (recordedAt && recordedAt >= started) { counts = old.votes; }
         if (counts || description || old) {
           page = { description: description || (old && old.description) || '',
             votes: counts || (old && old.votes) || null };
         }
         if (!cache[id]) { keys.push(id); }
-        cache[id] = { page: page, until: Date.now() + (counts ? 300000 : 60000) };
-        if (counts && core.integer(id)) {
-          pairs = pairs.filter(function (row) { return row[0] !== id; });
-          pairs.push([id, counts.likes, counts.dislikes, cache[id].until]);
-          if (pairs.length > 144) { pairs.shift(); }
-          if (storage) { storage.set('votes', pairs); }
-        }
+        cache[id] = { page: page, until: Date.now() + (counts ? 300000 : 60000), recordedAt: recordedAt };
+        storeVotes(id, counts, cache[id].until);
         if (keys.length > 144) { delete cache[keys.shift()]; }
         active -= 1;
         delete pending[id];
@@ -389,6 +395,15 @@
       var row = pair(id);
       return row && { votes: { likes: row[1], dislikes: row[2] } };
     };
+    load.remember = function (id, counts) {
+      var previous = load.peek(id);
+      var now = Date.now();
+      if (!cache[id]) { keys.push(id); }
+      cache[id] = { page: { description: previous && previous.description || '', votes: counts },
+        until: now + 300000, recordedAt: now };
+      if (keys.length > 144) { delete cache[keys.shift()]; }
+      storeVotes(id, counts, cache[id].until);
+    };
     load.due = function (id) {
       var until = cache[id] ? cache[id].until : (pair(id) || [])[3];
       return !pending[id] && (!until || until <= Date.now()) && queue.length < 4;
@@ -404,6 +419,7 @@
       removed.forEach(function (job) {
         job.listeners.forEach(function (done) { done(load.peek(job.id) || null); });
       });
+      if (!queue.length && timer !== null) { clearTimeout(timer); timer = null; }
     };
     return load;
   }

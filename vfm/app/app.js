@@ -4,6 +4,7 @@
   var screen = document.getElementById('screen');
   var topbar = document.getElementById('topbar');
   var footer = document.getElementById('footer');
+  var buildLabel = document.getElementById('build-label');
   var shell = document.getElementById('shell');
   var boot = window.VFMStart;
   var storage;
@@ -54,6 +55,7 @@
     if (error.code === 'timeout') { return 'Filmix не ответил вовремя. Повторите попытку.'; }
     if (error.code === 'network') { return 'Нет доступа к Filmix по HTTPS. Проверьте сеть и дату телевизора. Подробности в диагностике.'; }
     if (error.code === 'credentials') { return 'Введите логин и пароль Filmix.'; }
+    if (error.code === 'vote') { return 'Filmix не принял голос. Сохранён последний подтверждённый рейтинг.'; }
     if (error.code === 'site_address') { return 'Введите домен или HTTPS-адрес без пути и порта.'; }
     if (error.code === 'site_format') { return 'На этом адресе не найден совместимый веб-каталог Filmix.'; }
     if (error.code === 'site_limit') { return 'Список своих адресов заполнен. Удалите один адрес перед добавлением.'; }
@@ -159,6 +161,7 @@
       button(nav, 'nav-' + item[0], item[1], function () { tab(item[0]); }, style || 'nav-item');
     });
     refreshAccountChrome();
+    footer.appendChild(buildLabel);
     el('span', '', 'Стрелки — выбор     ·     OK — открыть     ·     Back — назад', footer);
   }
 
@@ -179,7 +182,7 @@
   }
 
   function render(key) {
-    document.getElementById('build-label').hidden = view.name !== 'catalog';
+    buildLabel.hidden = view.name !== 'catalog';
     scheduleVotes();
     screen.textContent = '';
     shell.className = view.name === 'player' ? 'player' : '';
@@ -289,7 +292,7 @@
     var isSearch = current.name === 'search';
     if (isSearch) { title('Поиск'); }
     else if (!current.category && !current.genre && !current.sort && !current.yearFrom && !current.yearTo &&
-        !current.country && !current.qualityMin && !current.translation && typeof current.scoreAbove !== 'number' &&
+        !current.country && !current.releaseType && typeof current.scoreAbove !== 'number' &&
         current.result && current.result.featured && current.result.featured.length) {
       showFeatured(current, current.result.featured);
     } else { catalogHeading(current.result && current.result.items[0]); }
@@ -305,7 +308,7 @@
         var query = input.value.trim();
         if (!query) { input.focus(); return; }
         if (query === current.query && (current.loading || current.result)) { return; }
-        current.query = query; current.genre = ''; current.category = ''; current.genres = [];
+        current.query = query; current.genre = ''; current.genres = [];
         resetCatalog('search-submit');
       };
       button(form, 'search-submit', 'Найти', submit, 'button primary').type = 'submit';
@@ -318,7 +321,7 @@
         if (view === current && !current.loading && !current.result && !current.error) { catalogLoad(1, true, false); }
       }, 50);
     }
-    var filter = el('div', 'chips', null, screen);
+    var filter = el('div', 'chips catalog-toolbar', null, screen);
     core.categories.forEach(function (category) {
       button(filter, 'cat-' + (category.id || 'all'), category.label, function () {
         if (current.category === category.id) { return; }
@@ -366,7 +369,7 @@
     var applied = [current.yearFrom || current.yearTo ? (current.yearFrom === current.yearTo ? 'Год ' + current.yearFrom :
       'Годы ' + (current.yearFrom || '…') + '–' + (current.yearTo || '…')) : '',
     typeof current.scoreAbove === 'number' ? 'Рейтинг > ' + current.scoreAbove : '', current.countryLabel,
-    current.qualityMin ? 'Качество релиза от ' + current.qualityMin + 'p' : '', current.translation].filter(Boolean);
+    current.releaseLabel ? 'Тип релиза · ' + current.releaseLabel : ''].filter(Boolean);
     if (applied.length) { el('p', 'caption', applied.join(' · '), screen); }
     if (!current.result) {
       catalogFeedback(current, screen);
@@ -491,6 +494,7 @@
         button(controls, 'selection-prev', '‹', function () { move(-1, 'selection-prev'); }, 'featured-arrow')
           .setAttribute('aria-label', 'Предыдущая карточка подборки');
       }
+      scheduleVotes();
       var track = el('div', 'featured-track', null, controls);
       visible = Math.min(items.length, columns);
       for (var slot = 0; slot < visible; slot += 1) { placeFeatured(track, at(slot), slot); }
@@ -514,6 +518,11 @@
     tile.title = item.title;
     poster(item, tile);
     el('span', 'featured-name', item.title, tile);
+    el('span', 'featured-votes', '\u00a0', tile);
+    tile.voteId = item.id;
+    tile.voteUrl = item.page;
+    if (item.votes) { paintFeaturedVotes(tile, item.votes); }
+    paintVotes(tile);
   }
 
   function readFacets(done) {
@@ -563,12 +572,11 @@
     score.value = draft('score', typeof current.scoreAbove === 'number' ? String(current.scoreAbove) : '');
     score.setAttribute('data-key', 'score-above');
     var country = isSearch ? null : selectField(fields, 'filter-country', 'Страна', [['', 'Любая']], '');
-    var quality = selectField(fields, 'filter-quality', 'Качество релиза', [['', 'Любое'], ['480', 'От 480p'], ['720', 'От 720p'],
-      ['1080', 'От 1080p'], ['2160', '4K']], draft('quality', String(current.qualityMin || '')));
-    var translation = selectField(fields, 'filter-translation', 'Озвучка', [['', 'Любая']], '');
+    var quality = selectField(fields, 'filter-quality', 'Тип релиза', [['', 'Любой']].concat(core.releaseTypes),
+      draft('quality', current.releaseType || ''));
     function preserveFields() {
       current.filterDraft = { mode: date.value, first: first.value, last: last.value, score: score.value, quality: quality.value,
-        country: country ? country.value : '', translation: translation.value };
+        country: country ? country.value : '' };
     }
     panel.addEventListener('change', preserveFields);
     panel.addEventListener('input', preserveFields);
@@ -578,21 +586,28 @@
       node.value = selected || '';
     }
     function loadOptions(facets) {
-      fillChoices(translation, facets.translation.map(function (entry) { return [entry.id, entry.name]; }), draft('translation', current.translationId));
       if (country) {
         fillChoices(country, facets.countries.map(function (entry) { return ['c' + entry.id, entry.name]; }), draft('country', current.country));
       }
     }
-    if (catalogFacets) { loadOptions(catalogFacets); }
-    else {
-      var loading = el('p', 'meta', 'Загружаем страны и озвучки…', panel);
+    if (country && catalogFacets) { loadOptions(catalogFacets); }
+    else if (country) {
+      var loading = el('p', 'meta', 'Загружаем страны…', panel);
       readFacets(function (facets) {
-        if (!facets) { loading.textContent = 'Список стран и озвучек пока недоступен.'; return; }
+        if (!facets) { loading.textContent = 'Список стран пока недоступен.'; return; }
         loadOptions(facets);
         loading.hidden = true;
       });
     }
     var warning = el('p', 'meta', '', panel);
+    score.addEventListener('keydown', function (event) {
+      if ((event.keyCode || event.which) !== 13) { return; }
+      event.preventDefault(); event.stopPropagation();
+      if (event.repeat) { return; }
+      if (!score.validity.valid) { warning.textContent = 'Введите целое число для рейтинга.'; return; }
+      preserveFields();
+      focusAndReveal(country || quality);
+    });
     function apply(event) {
       if (event) { event.preventDefault(); }
       var from = date.value === 'range' ? Number(first.value) : Number(date.value);
@@ -604,9 +619,8 @@
       current.scoreAbove = score.value.trim() === '' ? undefined : Number(score.value);
       current.country = country ? country.value : '';
       current.countryLabel = current.country ? country.options[country.selectedIndex].textContent : '';
-      current.qualityMin = Number(quality.value) || undefined;
-      current.translationId = translation.value;
-      current.translation = current.translationId ? translation.options[translation.selectedIndex].textContent : '';
+      current.releaseType = quality.value;
+      current.releaseLabel = current.releaseType ? quality.options[quality.selectedIndex].textContent : '';
       if (!isSearch && typeof current.scoreAbove === 'number' && !current.sort) {
         current.sort = 'rating-desc'; current.autoRating = true;
       } else if (typeof current.scoreAbove !== 'number' && current.autoRating) {
@@ -619,7 +633,7 @@
     var row = el('div', 'row', null, panel);
     button(row, 'apply-filters', 'Применить', apply, 'button primary').type = 'submit';
     button(row, 'clear-filters', 'Сбросить', function () {
-      date.value = first.value = last.value = score.value = quality.value = translation.value = '';
+      date.value = first.value = last.value = score.value = quality.value = '';
       if (country) { country.value = ''; }
       apply();
     });
@@ -644,34 +658,45 @@
     }
   }
 
-  var voteTimer;
   var voteScan = null;
   function scheduleVotes() {
-    if (voteScan !== null) { return; }
+    if (voteScan !== null || document.hidden) { return; }
     voteScan = window.setTimeout(function () {
       voteScan = null;
       loadVisibleVotes();
     }, 120);
   }
   shell.addEventListener('scroll', scheduleVotes);
+  function signedLabel(votes) {
+    var score = typeof votes.signed === 'number' ? votes.signed : votes.likes - votes.dislikes;
+    return (score > 0 ? '+' : '') + score;
+  }
+  function paintFeaturedVotes(tile, votes) {
+    var rating = tile.querySelector('.rating-badge') || el('b', 'rating-badge', '', tile);
+    rating.title = 'Рейтинг Filmix';
+    rating.textContent = signedLabel(votes);
+    var counts = tile.querySelector('.featured-votes');
+    counts.textContent = '▲ ' + votes.likes + ' · ▼ ' + votes.dislikes;
+    counts.title = 'Лайки: ' + votes.likes + ' · Дизлайки: ' + votes.dislikes;
+  }
   function paintVotes(tile) {
     var page = loadMetadata.peek(tile.voteId);
     if (!page || !page.votes || tile.counts === page.votes) { return; }
     tile.counts = page.votes;
+    if (tile.querySelector('.featured-votes')) { paintFeaturedVotes(tile, page.votes); return; }
     var badge = tile.querySelector('.card-votes') || el('div', 'filmix-votes card-votes', null, tile);
     badge.textContent = '';
     el('span', 'likes', '▲ ' + page.votes.likes, badge).title = 'Лайки';
     el('span', 'dislikes', '▼ ' + page.votes.dislikes, badge).title = 'Дизлайки';
   }
   function loadVisibleVotes() {
+    if (document.hidden) { loadMetadata.visible([]); return; }
     var area = shell.getBoundingClientRect();
-    var visible = Array.prototype.filter.call(screen.querySelectorAll('.tile'), function (tile) {
+    var visible = Array.prototype.filter.call(screen.querySelectorAll('.tile, .featured-card'), function (tile) {
       var bounds = tile.getBoundingClientRect();
       return tile.voteUrl && bounds.bottom > area.top && bounds.top < area.bottom;
     });
     loadMetadata.visible(visible.map(function (tile) { return tile.voteId; }));
-    window.clearTimeout(voteTimer);
-    if (visible.length) { voteTimer = window.setTimeout(loadVisibleVotes, 5000); }
     visible.forEach(function (tile) {
       paintVotes(tile);
       if (loadMetadata.due(tile.voteId)) {
@@ -692,7 +717,7 @@
       var node = button(shelf, key, '', function () { details(item, entry); }, 'tile');
       poster(item, node);
       if (item.votes) {
-        el('b', 'rating-badge', (item.votes.signed > 0 ? '+' : '') + item.votes.signed, node).title = 'Рейтинг Filmix';
+        el('b', 'rating-badge', signedLabel(item.votes), node).title = 'Рейтинг Filmix';
       } else if (item.page) { node.voteUrl = item.page; node.voteId = item.id; paintVotes(node); }
       var text = el('div', 'tile-text', null, node);
       el('b', '', item.title, text);
@@ -730,7 +755,9 @@
     current.waiting = true; current.error = null; current.tracks = null;
     render(focusKey());
     api.videos(current.item.id, function (error, tracks) {
-      current.waiting = false; current.error = error; current.tracks = tracks;
+      current.waiting = false;
+      current.error = error || (Array.isArray(tracks) ? null : { code: 'response' });
+      current.tracks = current.error ? null : tracks;
       if (view === current) { render(focusKey()); }
     }, current.item);
   }
@@ -741,6 +768,57 @@
 
   function preferred(values, current) { return values.indexOf(current) !== -1 ? current : values[0]; }
 
+  function showRating(current, container) {
+    var item = current.item;
+    var counts = current.votes;
+    var hasWebsite = api.rate && item.page && !item.example;
+    var signedIn = hasWebsite && api.account() === 'active' && api.profile().website;
+    if (!counts && !hasWebsite) { return; }
+    var row = el('div', 'row filmix-votes', null, container);
+    if (signedIn) {
+      [1, -1].forEach(function (direction) {
+        var key = direction === 1 ? 'vote-like' : 'vote-dislike';
+        var label = direction === 1 ? 'Лайк' : 'Дизлайк';
+        var amount = counts && counts[direction === 1 ? 'likes' : 'dislikes'];
+        var selected = current.voteDirection === direction;
+        var control = button(row, key, label + (counts ? ' · ' + amount : ''), function () {
+          if (selected) { current.voteNotice = 'Этот голос уже учтён.'; render(key); return; }
+          current.voteWaiting = true;
+          current.voteNotice = ''; current.voteError = false; render(key);
+          api.rate(item, direction, function (error, result) {
+            current.voteWaiting = false;
+            current.voteError = !!error;
+            current.voteNotice = error ? message(error) : 'Голос учтён.';
+            if (result && result.votes) { updateVote(result); }
+            if (view === current) { render(key); }
+          });
+        }, selected ? 'button vote-button primary' : 'button vote-button secondary');
+        control.setAttribute('aria-pressed', String(selected));
+        control.disabled = !!current.voteWaiting;
+      });
+      if (!current.voteChecked) {
+        current.voteChecked = true;
+        api.rate(item, undefined, function (error, result) {
+          if (error || !result || !result.votes || current.voteWaiting) { return; }
+          updateVote(result);
+          if (view === current) { render(focusKey()); }
+        });
+      }
+    } else {
+      if (counts) {
+        el('span', 'likes', 'Лайки: ' + counts.likes, row);
+        el('span', 'dislikes', 'Дизлайки: ' + counts.dislikes, row);
+      }
+      if (hasWebsite) { button(row, 'vote-sign-in', 'Войти для голосования', function () { tab('account'); }); }
+    }
+    if (current.voteNotice) { notice(container, current.voteNotice, current.voteError); }
+    function updateVote(result) {
+      current.voteDirection = result.direction;
+      item.votes = current.votes = result.votes;
+      loadMetadata.remember(item.id, result.votes);
+    }
+  }
+
   function showDetails() {
     var current = view;
     var item = current.item;
@@ -749,24 +827,20 @@
     el('h1', '', item.title, container);
     var meta = [item.original, item.year, core.list(item.genres).join(', ')].filter(Boolean).join(' · ');
     if (meta) { el('p', 'meta', meta, container); }
-    if (current.votes) {
-      var votes = el('p', 'filmix-votes', null, container);
-      el('span', 'likes', 'Лайки: ' + current.votes.likes, votes);
-      el('span', 'dislikes', 'Дизлайки: ' + current.votes.dislikes, votes);
-    }
+    showRating(current, container);
     if (item.description || current.description) { el('p', 'description', item.description || current.description, container); }
     if (item.page && !current.synopsisStarted) {
       current.synopsisStarted = true;
       loadMetadata(item.page, function (page) {
         if (!page) { return; }
         current.description = page.description;
-        current.votes = page.votes || current.votes;
+        if (current.voteDirection === undefined) { current.votes = page.votes || current.votes; }
         if ((page.description || page.votes) && view === current) { render(focusKey()); }
       }, true, item.id, api.site && api.site());
     }
     if (item.example && !current.tracks) { current.tracks = demoTracks(item); }
     if (!current.tracks && !current.waiting && !current.error) {
-      window.setTimeout(function () { if (view === current && !current.tracks && !current.waiting) { loadDetails(); } }, 0);
+      window.setTimeout(function () { if (view === current && !current.tracks && !current.waiting && !current.error) { loadDetails(); } }, 0);
     }
     if (current.waiting) { notice(container, 'Получаем доступные озвучки и качество…'); }
     if (current.error) {
@@ -1100,7 +1174,7 @@
       modes.push([settings.manual, settings.manual + ' · свой адрес']);
     }
     title('Адрес Filmix', active ? 'Сейчас используется ' + active : 'Сайт пока недоступен.');
-    var settingsRow = el('div', 'chips', null, screen);
+    var settingsRow = el('div', 'chips site-controls', null, screen);
     var mode = selectField(settingsRow, 'site-mode', 'Подключение', modes, settings.mode === 'auto' ? 'auto' : settings.manual);
     var priority = selectField(settingsRow, 'site-priority', 'Первый адрес в «Авто»', [['', 'Стандартный порядок']].concat(choices), settings.priority);
     var order = settings.priority ? [settings.priority].concat(builtIn.filter(function (host) { return host !== settings.priority; })) : builtIn;
@@ -1173,6 +1247,7 @@
   function refreshDetailCache() {
     stack.forEach(function (entry) { if (entry.view.name === 'details' && !entry.view.item.example) {
       entry.view.tracks = null; entry.view.error = null;
+      entry.view.voteChecked = false; entry.view.voteDirection = undefined; entry.view.voteNotice = '';
     } });
   }
 
@@ -1446,7 +1521,11 @@
 
   window.addEventListener('pagehide', function () { if (activePlayer) { savePosition(activePlayer, activePlayer.ended); } });
   document.addEventListener('visibilitychange', function () {
-    if (document.hidden && activePlayer) { activePlayer.video.pause(); savePosition(activePlayer, activePlayer.ended); }
+    if (document.hidden) {
+      if (voteScan !== null) { window.clearTimeout(voteScan); voteScan = null; }
+      loadMetadata.visible([]);
+      if (activePlayer) { activePlayer.video.pause(); savePosition(activePlayer, activePlayer.ended); }
+    } else { scheduleVotes(); }
   });
   window.addEventListener('popstate', function () {
     try { window.history.pushState({ vfm: true }, ''); } catch (error) { /* The remote Back key still works. */ }

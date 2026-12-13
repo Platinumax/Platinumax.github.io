@@ -4,6 +4,7 @@ var transport = require('./transport');
 var player = require('./player');
 var catalog = require('./catalog');
 var readProfile = require('./account');
+var rating = require('./rating');
 
 function create(send, store, site) {
   site = site || 'filmix.gg';
@@ -12,6 +13,7 @@ function create(send, store, site) {
   var active = false;
   var activeProfile = null;
   var busy = false;
+  var voting = false;
 
   function report(ok, code, status) {
     return { ok: ok, active: active, remembered: remembered, code: code || '', status: status || 0 };
@@ -73,8 +75,51 @@ function create(send, store, site) {
     });
   }
 
+  function readCard(data, route, cookies, done, remaining) {
+    send(cookies, route, null, function (error, status, body, redirect) {
+      if (!error && status >= 300 && status < 400 && remaining && typeof redirect === 'string') {
+        var address = /^\/[^/]/.test(redirect) ? 'https://' + site + redirect : redirect;
+        var next = address.indexOf('https://' + site + '/') === 0 && player.routeFor({ id: data.id, page: address }, site);
+        if (next && next !== route) { readCard(data, next, cookies, done, remaining - 1); return; }
+      }
+      done(error, status, body, route);
+    });
+  }
+
+  function vote(data, respond) {
+    var direction = data.direction;
+    if (direction !== undefined && direction !== 1 && direction !== -1) { respond(report(false, 'vote')); return; }
+    if (!transport.authenticated(jar)) { respond(report(false, 'signin')); return; }
+    var route = player.routeFor(data, site);
+    if (!route) { respond(report(false, 'vote')); return; }
+    if (voting) { respond(report(false, 'busy')); return; }
+    voting = true;
+    function finish(code, status, state) {
+      voting = false;
+      var result = report(!code, code, status);
+      if (state) { result.votes = state.votes; result.direction = state.direction; }
+      respond(result);
+    }
+    readCard(data, route, jar, function (error, status, body, canonical) {
+      if (error || status !== 200) { finish(error ? 'network' : 'http', status); return; }
+      if (!transport.authenticated(jar) || readProfile.isGuest(body)) { finish('signin', status); return; }
+      var state = rating.fromPage(body, data.id);
+      if (!state) { finish('response', status); return; }
+      if (direction === undefined || direction === state.direction) { finish('', status, state); return; }
+      if (!state.skin) { finish('response', status); return; }
+      send(jar, rating.route(data.id, direction, state.skin), null, function (failure, code, response) {
+        if (failure || code !== 200) { finish(failure ? 'network' : 'http', code); return; }
+        if (!transport.authenticated(jar)) { finish('signin', code); return; }
+        var votes = rating.fromReply(response);
+        if (!votes) { finish('vote', code, state); return; }
+        finish('', code, { direction: direction, votes: votes });
+      }, canonical);
+    }, 2);
+  }
+
   return {
     signIn: signIn,
+    rating: vote,
     catalog: function (data, respond) {
       catalog.load(send, data, respond);
     },
@@ -99,15 +144,10 @@ function create(send, store, site) {
         respond(result);
       }
       function loadPage(path, remaining) {
-        send(jar, path, null, function (error, status, body, redirect) {
-          if (!error && status >= 300 && status < 400 && remaining && typeof redirect === 'string') {
-            var address = /^\/[^/]/.test(redirect) ? 'https://' + site + redirect : redirect;
-            var next = address.indexOf('https://' + site + '/') === 0 && player.routeFor({ id: data.id, page: address }, site);
-            if (next && next !== path) { loadPage(next, remaining - 1); return; }
-          }
+        readCard(data, path, jar, function (error, status, body, canonical) {
           if (error || status !== 200) { done(error ? 'network' : 'http', status, null, 'card'); return; }
-          loadVideos(path, body);
-        });
+          loadVideos(canonical, body);
+        }, remaining);
       }
       function loadVideos(path, body) {
         var cap = player.maxQuality(body);

@@ -12,6 +12,16 @@
     { id: 's7', label: 'Сериалы' }, { id: 's14', label: 'Мультфильмы' },
     { id: 's93', label: 'Мультсериалы' }
   ];
+  var releaseTypes = [
+    ['dvdrip', 'DVD-Rip'], ['bdrip', 'BD-Rip'], ['webdlrip', 'WEB-DLRip'], ['webrip', 'WEBRip'],
+    ['hdtvrip', 'HDTVRip'], ['hdrip', 'HDRip'], ['satrip', 'SATRip'], ['iptvrip', 'IPTVRip'],
+    ['dvb', 'DVB'], ['tc', 'TC'], ['ts', 'TS']
+  ];
+
+  function releaseType(value) {
+    var match = /^\s*([a-z-]+)(?:\s|$)/i.exec(value || '');
+    return match ? match[1].toLowerCase().replace(/-/g, '') : '';
+  }
 
   function string(value, limit) {
     return typeof value === 'string' ? value.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, limit) : '';
@@ -155,7 +165,7 @@
     return best;
   }
 
-  return { origin: origin, categories: categories, card: card, genres: genres, list: list,
+  return { origin: origin, categories: categories, releaseTypes: releaseTypes, releaseType: releaseType, card: card, genres: genres, list: list,
     safeUrl: safeUrl, tracks: tracks, mediaOptions: mediaOptions, idFor: idFor, historyUpdate: historyUpdate,
     makeStorage: makeStorage, selectDirection: selectDirection, integer: integer };
 }));

@@ -73,6 +73,8 @@
         } else if (method === 'videos') {
           var phase = result && result.phase === 'card' ? ' · карточка' : result && result.phase === 'player' ? ' · плеер' : '';
           log('Источники ' + label, error ? 'Код: ' + error.code + (status ? ' · HTTP ' + status : '') + phase : 'Получены от сайта');
+        } else if (method === 'rating') {
+          log('Рейтинг ' + label, error ? 'Код: ' + error.code + (status ? ' · HTTP ' + status : '') : 'Подтверждён сайтом');
         } else if (method !== 'profile' && method !== 'trace' && method !== 'facets' && method !== 'siteSettings' &&
             (method !== 'status' || error || siteRemembered)) {
           log('Сеанс ' + label, error ? 'Код: ' + error.code : method === 'logout' ? 'Завершён на телевизоре' : 'Подтверждён сервером');
@@ -89,7 +91,7 @@
           var result;
           try { result = JSON.parse(raw); } catch (ignore) { finish({ code: 'service' }); return; }
           if (!result || result.returnValue !== true) { finish({ code: 'service' }); return; }
-          var code = /^(busy|catalog_options|credentials|http|locked|network|playlist|response|search_short|signin|site_address|site_changed|site_format|site_limit|storage|timeout)$/.test(result.code) ? result.code : 'response';
+          var code = /^(busy|catalog_options|credentials|http|locked|network|playlist|response|search_short|signin|site_address|site_changed|site_format|site_limit|storage|timeout|vote)$/.test(result.code) ? result.code : 'response';
           finish(result.ok === true ? null : { code: code, status: result.status || 0 }, result);
         };
         bridge.call('luna://io.github.platinumax.vfm.session/' + method, JSON.stringify(data));
@@ -170,6 +172,10 @@
         return site || (settings.mode === 'manual' ? settings.manual : '');
       }),
       facets: function (done) { call('facets', {}, done); },
+      rate: function (card, direction, done) {
+        if (siteState !== 'active' || !site) { done({ code: 'signin' }); return; }
+        call('rating', { id: card.id, page: card.page, direction: direction, site: site }, done);
+      },
       videos: function (id, done, card) {
         if (siteState !== 'active' || !card || !card.page) { mobile.videos(id, done); return; }
         call('videos', { id: id, page: card.page }, function (error, result) {

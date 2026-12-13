@@ -37,10 +37,11 @@
   }
 
   function matches(item, filters) {
-    if (filters.query && (filters.category && item.section !== filters.category || filters.genre &&
-        !item.genreOptions.some(function (genre) { return genre.id === filters.genre; }))) { return false; }
+    if (filters.category && item.section !== filters.category || filters.query && filters.genre &&
+        !item.genreOptions.some(function (genre) { return genre.id === filters.genre; })) { return false; }
     if (filters.yearFrom && item.year < filters.yearFrom || filters.yearTo && (!item.year || item.year > filters.yearTo)) { return false; }
     if (filters.qualityMin && item.releaseQuality < filters.qualityMin) { return false; }
+    if (filters.releaseType && item.releaseType !== filters.releaseType) { return false; }
     if (filters.translation && (filters.query || !filters.translationId) &&
         (item.translation || '').toLowerCase().indexOf(filters.translation.toLowerCase()) === -1) { return false; }
     if (typeof filters.scoreAbove !== 'number') { return true; }
@@ -78,6 +79,7 @@
       }
       item.translation = field('.item.translate .item-content').slice(0, 100);
       var quality = field('.quality');
+      item.releaseType = core.releaseType(quality);
       var resolution = /\b(2160|1080|720|480)(?:[pр]|\b)/i.exec(quality);
       item.releaseQuality = /(?:^|\W)4[kк](?![a-zа-я0-9])|\bUHD\b/i.test(quality) ? 2160 : resolution ? Number(resolution[1]) : 0;
       Array.prototype.forEach.call(article.querySelectorAll('.item.category a[href]'), function (genre) {
@@ -191,8 +193,9 @@
       filters = filters || {};
       var data = { query: query, page: page, category: filters.category || '', genre: filters.genre || '',
         yearFrom: filters.yearFrom, yearTo: filters.yearTo, country: filters.country, sort: filters.sort,
-        qualityMin: filters.qualityMin, translation: filters.translation, translationId: filters.translationId, scoreAbove: filters.scoreAbove };
-      var restricted = data.yearFrom || data.yearTo || data.country || data.qualityMin || data.translation || data.translationId ||
+        qualityMin: filters.qualityMin, releaseType: filters.releaseType, translation: filters.translation,
+        translationId: filters.translationId, scoreAbove: filters.scoreAbove };
+      var restricted = data.yearFrom || data.yearTo || data.country || data.qualityMin || data.releaseType || data.translation || data.translationId ||
         typeof data.scoreAbove === 'number' || /^(rating-asc|rating-desc|year)$/.test(data.sort || '') || (query && (data.category || data.genre));
       if (!restricted && data.genre && !/^web-/.test(data.genre)) {
         mobile(query, page, done, filters); return;

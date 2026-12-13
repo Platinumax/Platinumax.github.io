@@ -351,13 +351,13 @@ test('website profile, combined rating filter, and sanitized trace through the s
         if (data.country) {
           window.countryCatalogue = (window.countryCatalogue || []).concat([data.category, data.page]);
           if (data.category === 's0') {
-            response.cards = data.page === 1 ? Array.from({ length: 8 }, (_, i) => card(410 + i, 2024, 500 - i, 'HDR 4К')).join('') + card(440, 2024, 360, '1080') :
-              Array.from({ length: 12 }, (_, i) => card(420 + i, 2025, 350 - i)).join('');
+            response.cards = data.page === 1 ? Array.from({ length: 8 }, (_, i) => card(410 + i, 2024, 500 - i, 'BDRip 2160')).join('') + card(440, 2024, 360, 'WEBRip 1080') :
+              Array.from({ length: 12 }, (_, i) => card(420 + i, 2025, 350 - i, 'BD-Rip 1080')).join('');
             response.next = data.page === 1;
           } else if (data.category === 's7') {
-            response.cards = Array.from({ length: 8 }, (_, i) => card(460 + i, 2024, 480 - i)).join('');
+            response.cards = Array.from({ length: 8 }, (_, i) => card(460 + i, 2024, 480 - i, 'BDRip 720').replace('/film/', '/seria/')).join('');
           } else { response.cards = card(480 + Number(data.category.slice(1)), 2024, 250); }
-          window.combinedOptions = [data.yearFrom, data.yearTo, data.qualityMin, data.translationId];
+          window.combinedOptions = [data.yearFrom, data.yearTo, data.releaseType];
         }
       }
       if (method === 'facets') response = { returnValue: true, ok: true, choices: { countries: [{ id: '2', name: 'США' }], translation: [{ id: '1', name: 'Дублированный' }] } };
@@ -376,6 +376,9 @@ test('website profile, combined rating filter, and sanitized trace through the s
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-key')), 'filter-country');
   await byKey('release-year').selectOption('2024');
   await byKey('score-above').fill('250');
+  await byKey('score-above').press('Enter');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.key), 'filter-country');
+  assert.equal(await byKey('apply-filters').count(), 1);
   await byKey('apply-filters').click();
   await page.waitForFunction(() => document.querySelectorAll('.tile').length === 1);
   assert.equal(await byKey('item-401').locator('.rating-badge').textContent(), '+280');
@@ -392,18 +395,25 @@ test('website profile, combined rating filter, and sanitized trace through the s
   await byKey('release-year').selectOption('range');
   await byKey('first-year').selectOption('2024');
   await byKey('last-year').selectOption('2025');
-  await byKey('filter-quality').selectOption('2160');
-  await byKey('filter-translation').selectOption('1');
+  await byKey('filter-quality').selectOption('bdrip');
+  assert.equal(await byKey('filter-translation').count(), 0);
+  assert.equal(await page.locator('.catalog-filters .chips').locator('select, input').last().getAttribute('data-key'), 'filter-quality');
   await byKey('apply-filters').click();
   await page.waitForFunction(() => document.querySelectorAll('.tile').length === 16);
   assert.deepEqual(await page.locator('.tile').evaluateAll(nodes => nodes.map(node => Number(node.dataset.key.slice(5)))),
     [...Array.from({ length: 8 }, (_, i) => 410 + i), ...Array.from({ length: 8 }, (_, i) => 460 + i)]);
-  assert.deepEqual(await page.evaluate(() => window.combinedOptions), [2024, 2025, 2160, '1']);
+  assert.deepEqual(await page.evaluate(() => window.combinedOptions), [2024, 2025, 'bdrip']);
   await byKey('next').click();
   await page.waitForFunction(() => document.querySelectorAll('.tile').length === 28);
   assert.equal(await byKey('item-411').count(), 1);
   assert.equal(await byKey('item-440').count(), 0);
   assert.deepEqual(await page.evaluate(() => window.countryCatalogue), ['s0', 1, 's7', 1, 's14', 1, 's93', 1, 's0', 2]);
+  await byKey('cat-s7').click();
+  await byKey('item-460').waitFor();
+  assert.equal(await page.locator('.tile').count(), 8);
+  assert.equal(await byKey('item-410').count(), 0);
+  await byKey('cat-all').click();
+  await byKey('item-410').waitFor();
   await byKey('filters').click();
   await byKey('clear-filters').click();
   await byKey('item-401').waitFor();
@@ -417,6 +427,10 @@ test('website profile, combined rating filter, and sanitized trace through the s
 test('Filmix shelf restores focus and lazily grows to 50 distinct items in site order', { timeout: 28000 }, async t => {
   const page = await browserPage(t);
   await page.route('https://**/*', route => route.abort());
+  await page.route('https://filmix.gg/film/triller/701-fixture.html', route => route.fulfill({
+    headers: { 'access-control-allow-origin': '*' },
+    body: '<span id="ratig-layer-701" itemprop="aggregateRating"><span class="rateinf ratePos">4</span><span class="rateinf rateNeg">9</span></span>'
+  }));
   await page.addInitScript(() => {
     window.shelfCataloguePages = [];
     window.PalmServiceBridge = function () {};
@@ -444,6 +458,8 @@ test('Filmix shelf restores focus and lazily grows to 50 distinct items in site 
   await byKey('selection-701').waitFor();
   assert.equal(await page.locator('.featured-card').count(), 7);
   assert.equal(await byKey('selection-701').locator('.featured-name').textContent(), 'Подборка 701');
+  await byKey('selection-701').getByText('-5', { exact: true }).waitFor();
+  assert.equal(await byKey('selection-701').locator('.featured-votes').textContent(), '▲ 4 · ▼ 9');
   await byKey('selection-707').focus();
   await page.keyboard.press('ArrowRight');
   assert.equal(await focus(), 'selection-708');
@@ -474,6 +490,60 @@ test('Filmix shelf restores focus and lazily grows to 50 distinct items in site 
   await byKey('cat-s0').click();
   await byKey('item-721').waitFor();
   assert.equal(await page.locator('.featured-card').count(), 0);
+});
+
+test('film and series cards reflect confirmed votes and preserve counts on refusal', { timeout: 25000 }, async t => {
+  const page = await browserPage(t);
+  await page.route('https://**/*', route => route.abort());
+  await page.addInitScript(() => {
+    window.testVotes = [];
+    window.testVideoReads = [];
+    const selected = { 901: 0, 902: -1 };
+    window.PalmServiceBridge = function () {};
+    window.PalmServiceBridge.prototype.call = function (path, raw) {
+      const method = path.split('/').pop();
+      const data = JSON.parse(raw);
+      const result = { returnValue: true, ok: true, active: true, remembered: true, site: 'filmix.gg', siteVersion: 1 };
+      if (method === 'profile') result.profile = { name: 'Тест', plan: 'free' };
+      if (method === 'videos') {
+        window.testVideoReads.push(data.id);
+        if (data.id === 902) result.tracks = [];
+      }
+      if (method === 'catalog') result.cards = '<article class="shortstory" data-id="901"><h2 class="name"><a href="/film/drama/901-fixture.html">Фильм 901</a></h2></article>' +
+        '<article class="shortstory" data-id="902"><h2 class="name"><a href="/seria/drama/902-fixture.html">Сериал 902</a></h2></article>';
+      if (method === 'rating') {
+        if (data.direction) {
+          window.testVotes.push([data.id, data.direction, data.site]);
+          if (data.id === 902 && data.direction === 1) { result.ok = false; result.code = 'vote'; }
+          else { selected[data.id] = data.direction; }
+        }
+        result.direction = selected[data.id];
+        result.votes = { likes: 4 + (selected[data.id] === 1 ? 1 : 0), dislikes: selected[data.id] === -1 ? 3 : 2 };
+      }
+      setTimeout(() => this.onservicecallback?.(JSON.stringify(result)), 10);
+    };
+  });
+  const byKey = name => page.locator('[data-key="' + name + '"]');
+  await page.goto(index);
+  await byKey('nav-account').getByText('Тест').waitFor();
+  await byKey('item-901').click();
+  await page.getByRole('button', { name: 'Лайк · 4' }).waitFor();
+  await page.getByText('Filmix вернул ответ в неожиданном формате.').waitFor();
+  await new Promise(resolve => setTimeout(resolve, 250));
+  assert.deepEqual(await page.evaluate(() => window.testVideoReads), [901]);
+  await byKey('vote-like').click();
+  await page.getByRole('button', { name: 'Лайк · 5' }).waitFor();
+  assert.equal(await byKey('vote-like').getAttribute('aria-pressed'), 'true');
+  await byKey('vote-like').click();
+  await page.getByText('Этот голос уже учтён.').waitFor();
+  await key(page, 461);
+  await byKey('item-902').click();
+  await page.getByRole('button', { name: 'Дизлайк · 3' }).waitFor();
+  assert.equal(await byKey('vote-dislike').getAttribute('aria-pressed'), 'true');
+  await byKey('vote-like').click();
+  await page.getByText(/Filmix не принял голос/).waitFor();
+  assert.equal(await byKey('vote-dislike').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(await page.evaluate(() => window.testVotes), [[901, 1, 'filmix.gg'], [902, 1, 'filmix.gg']]);
 });
 
 test('remote settings select official addresses, use and save a custom address, prioritize it and remove it', { timeout: 25000 }, async t => {
