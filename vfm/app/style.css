@@ -58,15 +58,21 @@ h2 { font-size: 22px; letter-spacing: -.015em; }
 .poster img { position: absolute; width: 100%; height: 100%; left: 0; top: 0; }
 .poster .placeholder { position: absolute; top: 44%; width: 100%; color: #ffd7a6; text-align: center; font-size: 29px; font-weight: bold; }
 .tile-text { padding: 8px 10px 10px; }
-.tile-text b, .tile-text span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.tile-text b { font-size: 17px; }
-.tile-text span { font-size: 14px; color: #d4cbd9; }
+.tile-text > b, .tile-text > span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tile-text > b { font-size: 17px; }
+.tile-text > span { font-size: 14px; color: #d4cbd9; }
 .filmix-votes { margin-top: 12px; }
 .filmix-votes span { display: inline-block; margin-right: 10px; padding: 3px 9px; border-radius: 4px; font-size: 15px; font-weight: bold; }
-.filmix-votes .likes { color: #d5ffdf; background: #254938; }
-.filmix-votes .dislikes { color: #ffe5e5; background: #603540; }
-.vote-button[aria-pressed="true"] { border: 1px solid #fff0cc; }
-.rating-badge { position: absolute; top: 8px; right: 8px; padding: 4px 8px; color: #ffdcaa; background: #18141d; border-radius: 4px; font-size: 15px; }
+.filmix-votes .likes { background: #192c14; }
+.filmix-votes .dislikes { background: #361618; }
+.vote-positive, .filmix-votes .likes, .rating-inline[data-tone="positive"] { color: #75c71b; }
+.vote-negative, .filmix-votes .dislikes, .rating-inline[data-tone="negative"] { color: #ff6572; }
+.rating-inline { font-weight: bold; }
+.vote-button { border: 1px solid transparent; }
+.vote-button[aria-pressed="true"] { border-color: #fff0cc; }
+.rating-badge { position: absolute; top: 8px; right: 8px; padding: 4px 8px; color: #e2d9e5; background: #18141d; border-radius: 4px; font-size: 15px; }
+.rating-badge[data-tone="positive"], .vote-button.vote-positive[aria-pressed="true"] { color: #120e13; background: #75c71b; }
+.rating-badge[data-tone="negative"], .vote-button.vote-negative[aria-pressed="true"] { color: #120e13; background: #ff293d; }
 .tile-text .tile-votes { color: #ebdaca; }
 .notice { max-width: 750px; margin: 12px 0; padding: 15px 18px; border-left: 3px solid #ffbb83; background: #30283a; color: #f8dfce; border-radius: 8px; }
 .details { max-width: 1050px; }

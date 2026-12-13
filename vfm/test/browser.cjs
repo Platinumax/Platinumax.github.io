@@ -382,9 +382,13 @@ test('website profile, combined rating filter, and sanitized trace through the s
   await byKey('apply-filters').click();
   await page.waitForFunction(() => document.querySelectorAll('.tile').length === 1);
   assert.equal(await byKey('item-401').locator('.rating-badge').textContent(), '+280');
+  assert.equal(await byKey('item-401').locator('.rating-badge').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(117, 199, 27)');
   assert.match(await byKey('item-401').locator('.tile-votes').textContent(), /450.*170/);
+  assert.equal(await byKey('item-401').locator('.vote-positive').evaluate(node => getComputedStyle(node).color), 'rgb(117, 199, 27)');
+  assert.equal(await byKey('item-401').locator('.vote-negative').evaluate(node => getComputedStyle(node).color), 'rgb(255, 101, 114)');
   assert.deepEqual(await page.evaluate(() => [window.lastCatalogue.yearFrom, window.lastCatalogue.yearTo, window.lastCatalogue.sort]), [2024, 2024, 'rating-desc']);
   await byKey('cat-all').click();
+  await byKey('item-401').waitFor();
   await byKey('filters').click();
   await byKey('score-above').focus();
   await page.keyboard.press('ArrowRight');
@@ -431,6 +435,10 @@ test('Filmix shelf restores focus and lazily grows to 50 distinct items in site 
     headers: { 'access-control-allow-origin': '*' },
     body: '<span id="ratig-layer-701" itemprop="aggregateRating"><span class="rateinf ratePos">4</span><span class="rateinf rateNeg">9</span></span>'
   }));
+  await page.route('https://filmix.gg/film/triller/702-fixture.html', route => route.fulfill({
+    headers: { 'access-control-allow-origin': '*' },
+    body: '<span id="ratig-layer-702" itemprop="aggregateRating"><span class="rateinf ratePos">4</span><span class="rateinf rateNeg">4</span></span>'
+  }));
   await page.addInitScript(() => {
     window.shelfCataloguePages = [];
     window.PalmServiceBridge = function () {};
@@ -460,6 +468,9 @@ test('Filmix shelf restores focus and lazily grows to 50 distinct items in site 
   assert.equal(await byKey('selection-701').locator('.featured-name').textContent(), 'Подборка 701');
   await byKey('selection-701').getByText('-5', { exact: true }).waitFor();
   assert.equal(await byKey('selection-701').locator('.featured-votes').textContent(), '▲ 4 · ▼ 9');
+  assert.equal(await byKey('selection-701').locator('.rating-badge').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(255, 41, 61)');
+  await byKey('selection-702').getByText('0', { exact: true }).waitFor();
+  assert.equal(await byKey('selection-702').locator('.rating-badge').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(24, 20, 29)');
   await byKey('selection-707').focus();
   await page.keyboard.press('ArrowRight');
   assert.equal(await focus(), 'selection-708');
@@ -534,12 +545,14 @@ test('film and series cards reflect confirmed votes and preserve counts on refus
   await byKey('vote-like').click();
   await page.getByRole('button', { name: 'Лайк · 5' }).waitFor();
   assert.equal(await byKey('vote-like').getAttribute('aria-pressed'), 'true');
+  assert.equal(await byKey('vote-like').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(117, 199, 27)');
   await byKey('vote-like').click();
   await page.getByText('Этот голос уже учтён.').waitFor();
   await key(page, 461);
   await byKey('item-902').click();
   await page.getByRole('button', { name: 'Дизлайк · 3' }).waitFor();
   assert.equal(await byKey('vote-dislike').getAttribute('aria-pressed'), 'true');
+  assert.equal(await byKey('vote-dislike').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(255, 41, 61)');
   await byKey('vote-like').click();
   await page.getByText(/Filmix не принял голос/).waitFor();
   assert.equal(await byKey('vote-dislike').getAttribute('aria-pressed'), 'true');

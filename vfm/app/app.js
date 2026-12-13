@@ -415,8 +415,11 @@
     el('p', 'hero-label', 'Каталог Filmix', content);
     el('h1', '', feature.title, content);
     var meta = [feature.year, feature.series ? 'Сериал' : 'Фильм', feature.genres.slice(0, 2).join(', ')];
-    if (feature.votes) { meta.push('Рейтинг ' + (feature.votes.signed > 0 ? '+' : '') + feature.votes.signed); }
-    el('p', 'meta', meta.filter(Boolean).join(' · '), content);
+    var metadata = el('p', 'meta', meta.filter(Boolean).join(' · '), content);
+    if (feature.votes) {
+      metadata.appendChild(document.createTextNode(' · Рейтинг '));
+      paintRating(el('span', 'rating-inline', '', metadata), feature.votes);
+    }
     button(content, 'featured-card', 'Открыть карточку', function () { details(feature); }, 'button primary');
   }
 
@@ -667,17 +670,22 @@
     }, 120);
   }
   shell.addEventListener('scroll', scheduleVotes);
-  function signedLabel(votes) {
+  function paintRating(rating, votes) {
     var score = typeof votes.signed === 'number' ? votes.signed : votes.likes - votes.dislikes;
-    return (score > 0 ? '+' : '') + score;
+    rating.textContent = (score > 0 ? '+' : '') + score;
+    rating.title = 'Рейтинг Filmix';
+    rating.setAttribute('data-tone', score > 0 ? 'positive' : score < 0 ? 'negative' : 'neutral');
+  }
+  function paintVoteCounts(counts, votes) {
+    counts.textContent = '';
+    el('span', 'vote-positive', '▲ ' + votes.likes, counts).title = 'Лайки';
+    counts.appendChild(document.createTextNode(' · '));
+    el('span', 'vote-negative', '▼ ' + votes.dislikes, counts).title = 'Дизлайки';
   }
   function paintFeaturedVotes(tile, votes) {
     var rating = tile.querySelector('.rating-badge') || el('b', 'rating-badge', '', tile);
-    rating.title = 'Рейтинг Filmix';
-    rating.textContent = signedLabel(votes);
-    var counts = tile.querySelector('.featured-votes');
-    counts.textContent = '▲ ' + votes.likes + ' · ▼ ' + votes.dislikes;
-    counts.title = 'Лайки: ' + votes.likes + ' · Дизлайки: ' + votes.dislikes;
+    paintRating(rating, votes);
+    paintVoteCounts(tile.querySelector('.featured-votes'), votes);
   }
   function paintVotes(tile) {
     var page = loadMetadata.peek(tile.voteId);
@@ -717,7 +725,7 @@
       var node = button(shelf, key, '', function () { details(item, entry); }, 'tile');
       poster(item, node);
       if (item.votes) {
-        el('b', 'rating-badge', signedLabel(item.votes), node).title = 'Рейтинг Filmix';
+        paintRating(el('b', 'rating-badge', '', node), item.votes);
       } else if (item.page) { node.voteUrl = item.page; node.voteId = item.id; paintVotes(node); }
       var text = el('div', 'tile-text', null, node);
       el('b', '', item.title, text);
@@ -726,7 +734,7 @@
           (entry.done ? 'Просмотрено' : clock(entry.position)), text);
       } else {
         el('span', '', (item.year ? item.year + ' · ' : '') + (item.example ? 'Тестовое видео' : item.series ? 'Сериал' : 'Фильм'), text);
-        if (item.votes) { el('span', 'tile-votes', '▲ ' + item.votes.likes + ' · ▼ ' + item.votes.dislikes, text); }
+        if (item.votes) { paintVoteCounts(el('span', 'tile-votes', '', text), item.votes); }
       }
     });
   }
@@ -792,7 +800,7 @@
             if (result && result.votes) { updateVote(result); }
             if (view === current) { render(key); }
           });
-        }, selected ? 'button vote-button primary' : 'button vote-button secondary');
+        }, 'button vote-button secondary ' + (direction === 1 ? 'vote-positive' : 'vote-negative'));
         control.setAttribute('aria-pressed', String(selected));
         control.disabled = !!current.voteWaiting;
       });
