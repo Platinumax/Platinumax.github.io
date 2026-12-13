@@ -15,6 +15,7 @@ button:active { opacity: .86; }
 .nav { -webkit-flex: 1; flex: 1; min-width: 0; }
 .nav button, .chip, .button { min-height: 40px; max-width: 100%; margin: 6px 12px 6px 0; padding: 9px 16px; border-radius: 9px; background: #303146; font-weight: bold; text-align: center; word-wrap: break-word; }
 .nav button { background: transparent; white-space: nowrap; color: #e8e0e9; }
+.nav button:not(.account) { overflow: hidden; text-overflow: ellipsis; }
 .nav button.active { color: #ffcf96; background: #302820; }
 .nav button.account { margin-left: auto; margin-right: 0; }
 .chip { font-size: 16px; padding: 8px 12px; }
@@ -92,14 +93,25 @@ h2 { font-size: 22px; letter-spacing: -.015em; }
 .search { display: -webkit-flex; display: flex; max-width: 730px; margin-bottom: 14px; }
 .search .field { min-width: 0; margin-right: 13px; }
 .search .button { -webkit-flex-shrink: 0; flex-shrink: 0; margin: 0; }
+.choice-backdrop { position: fixed; z-index: 15; top: 0; right: 0; bottom: 0; left: 0; background: rgba(8,9,15,.76); display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; -webkit-justify-content: center; justify-content: center; }
+.choice-panel { width: 480px; max-width: 90vw; padding: 18px; border-radius: 12px; border: 1px solid #6a5c74; background: #222335; }
+.choice-panel h2 { margin-bottom: 8px; }
+.choice-options { max-height: 55vh; overflow-y: auto; padding: 5px 8px; }
+.choice-option { display: block; width: 100%; min-height: 42px; margin: 0 0 10px; padding: 8px 12px; background: #303146; border-radius: 6px; text-align: left; word-wrap: break-word; }
+.choice-option[aria-selected="true"] { background: #473929; color: #ffcf96; }
+.choice-hint { margin-top: 7px; }
+.diagnostic-reading { max-width: 820px; max-height: 53vh; margin-top: 12px; padding: 9px; border: 1px solid #4c475a; border-radius: 8px; overflow-y: auto; word-wrap: break-word; }
+.diagnostic-reading:focus, .trace-details:focus { outline: 3px solid #ffd298; outline-offset: 2px; }
 .events { max-width: 810px; margin-top: 14px; padding: 12px 18px 12px 38px; border-radius: 8px; background: #222335; color: #e3d8e3; font-size: 15px; }
 .trace-panel, .trace-bodies { display: -webkit-flex; display: flex; margin-top: 14px; }
-.trace-list { width: 27%; margin-right: 15px; }
-.trace-list .button { width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; font-size: 15px; }
+.trace-panel { -webkit-align-items: flex-start; align-items: flex-start; }
+.trace-list { width: 29%; margin-right: 16px; padding: 6px; }
+.trace-list, .trace-details { max-height: 56vh; overflow-y: auto; }
+.trace-list .button { display: block; width: 100%; margin: 0 0 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; font-size: 15px; }
 .trace-details { -webkit-flex: 1; flex: 1; min-width: 0; padding: 14px; background: #222335; border-radius: 8px; }
 .trace-details h2 { color: #ffd29c; }
 .trace-url, .trace-bodies pre { word-wrap: break-word; }
-.trace-bodies section { width: 50%; padding: 10px; background: #151623; border: 1px solid #4c475a; }
+.trace-bodies section { min-width: 0; width: 50%; padding: 10px; background: #151623; border: 1px solid #4c475a; }
 .trace-bodies h2 { font-size: 16px; }
 .trace-bodies pre { white-space: pre-wrap; margin: 5px 0; font-size: 14px; color: #e3d8e3; }
 .trace-details > .meta:last-child { margin-top: 10px; }
@@ -116,7 +128,14 @@ h2 { font-size: 22px; letter-spacing: -.015em; }
 .seek-position { float: right; color: #ffd29c; }
 .controls-hidden .overlay { opacity: 0; pointer-events: none; }
 @media (max-width: 1050px) { .tile { width: 17%; width: calc(20% - 16px); } .nav button { padding: 8px 10px; } }
-@media (max-width: 740px) { .tile { width: 27%; width: calc(33.3333% - 16px); } .brand { margin-right: 12px; } #topbar { height: auto; min-height: 75px; } }
+@media (max-width: 740px) {
+  .tile { width: 27%; width: calc(33.3333% - 16px); }
+  .brand { margin-right: 12px; }
+  .trace-panel { display: block; }
+  .trace-list { width: 100%; max-height: 31vh; margin: 0 0 12px; }
+  .trace-bodies { display: block; }
+  .trace-bodies section { width: 100%; }
+}
 
 .account-actions { margin-top: 26px; }
 .nav button.account { display: -webkit-flex; display: flex; max-width: 285px; overflow: hidden; font-size: 15px; }

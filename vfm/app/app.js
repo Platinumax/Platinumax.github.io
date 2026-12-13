@@ -22,6 +22,7 @@
   var restoreError = null;
   var catalogFacets = null;
   var facetListeners = null;
+  var choicePopup = null;
 
   var examples = [
     { id: 100000001, title: 'Спектр', description: 'Цветовая шкала и звуковой сигнал для проверки изображения, звука и перемотки.',
@@ -109,16 +110,28 @@
     });
   }
 
-  function reveal(node) {
+  function revealWithin(scroller, node, margin) {
     var bounds = node.getBoundingClientRect();
-    var top = shell.getBoundingClientRect().top;
-    var height = shell.clientHeight;
-    var margin = 12;
+    var top = scroller.getBoundingClientRect().top;
+    var height = scroller.clientHeight;
     if (bounds.top < top + margin || bounds.height > height - margin * 2) {
-      shell.scrollTop += bounds.top - top - margin;
+      scroller.scrollTop += bounds.top - top - margin;
     } else if (bounds.bottom > top + height - margin) {
-      shell.scrollTop += bounds.bottom - top - height + margin;
+      scroller.scrollTop += bounds.bottom - top - height + margin;
     }
+  }
+
+  function reveal(node) {
+    var parent = node.parentNode;
+    while (parent && parent !== shell) {
+      if (parent.hasAttribute && parent.hasAttribute('data-scroll-region')) {
+        revealWithin(parent, node, 7);
+        node = parent;
+        break;
+      }
+      parent = parent.parentNode;
+    }
+    revealWithin(shell, node, 12);
   }
 
   function enter(next) {
@@ -130,6 +143,7 @@
   }
 
   function back() {
+    if (choicePopup) { closeChoices(true); return; }
     if (activePlayer) { stopPlayer(); }
     var previous = stack.pop();
     if (!previous) {
@@ -182,6 +196,7 @@
   }
 
   function render(key) {
+    if (choicePopup && choicePopup.owner !== view) { closeChoices(false); }
     buildLabel.hidden = view.name !== 'catalog';
     scheduleVotes();
     screen.textContent = '';
@@ -197,7 +212,7 @@
     if (view.name === 'sites') { showSites(); }
     if (view.name === 'player') { showPlayer(); }
     if (view.name === 'exit') { showExit(); }
-    ensureFocus(key || (view.name === 'catalog' ? 'cat-all' : ''));
+    if (!choicePopup) { ensureFocus(key || (view.name === 'catalog' ? 'cat-all' : '')); }
   }
 
   function catalogLoad(page, replace, start) {
@@ -210,7 +225,10 @@
     current.retry = { page: page, replace: replace };
     var filters = Object.create(current);
     filters.catalogActive = function () { return current.request === request; };
-    render(focusKey());
+    var startFocus = current.resetFocus;
+    current.resetFocus = '';
+    if (startFocus) { shell.scrollTop = 0; }
+    render(startFocus || focusKey());
     api.catalog(current.query, page, function (error, result) {
       if (current.request !== request) { return; }
       current.loading = false;
@@ -248,9 +266,8 @@
             }
           });
         });
-        if (replace && (current.resetFocus || focus === 'next' || focus === 'previous' || focus === 'retry-catalog')) {
-          focus = current.resetFocus || 'cat-' + (current.category || 'all');
-          current.resetFocus = '';
+        if (replace && (focus === 'next' || focus === 'previous' || focus === 'retry-catalog')) {
+          focus = 'cat-' + (current.category || 'all');
           if (view === current) { shell.scrollTop = 0; }
         }
       }
@@ -544,9 +561,103 @@
     var frame = el('label', 'filter-field', label, parent);
     var node = el('select', 'field', null, frame);
     node.setAttribute('data-key', key);
+    node.setAttribute('aria-haspopup', 'listbox');
+    node.setAttribute('aria-expanded', String(!!choicePopup && choicePopup.key === key));
     choices.forEach(function (item) { el('option', '', item[1], node).value = item[0]; });
     node.value = selected || '';
+    node.addEventListener('mousedown', function (event) { event.preventDefault(); });
+    node.addEventListener('click', function (event) { event.preventDefault(); openChoices(node, label); });
+    node.choiceLabel = label;
     return node;
+  }
+
+  function choiceField(key) {
+    return screen.querySelector('[data-key="' + key + '"]');
+  }
+
+  function closeChoices(restore) {
+    var popup = choicePopup;
+    if (!popup) { return null; }
+    choicePopup = null;
+    popup.backdrop.parentNode.removeChild(popup.backdrop);
+    if (popup.owner !== view) { return null; }
+    var field = choiceField(popup.key);
+    if (field) { field.setAttribute('aria-expanded', 'false'); }
+    if (restore) { ensureFocus(popup.key); }
+    return field;
+  }
+
+  function focusChoice(index) {
+    var popup = choicePopup;
+    if (popup.index >= 0) { popup.items[popup.index].tabIndex = -1; }
+    popup.index = Math.max(0, Math.min(popup.items.length - 1, index));
+    var option = popup.items[popup.index];
+    option.tabIndex = 0;
+    option.focus();
+    revealWithin(popup.list, option, 7);
+  }
+
+  function commitChoice(index) {
+    var value = choicePopup.items[index].choiceValue;
+    var field = closeChoices(true);
+    if (!field || field.disabled || field.value === value) { return; }
+    if (!Array.prototype.some.call(field.options, function (option) { return option.value === value && !option.disabled; })) {
+      return;
+    }
+    field.value = value;
+    var changed = document.createEvent('Event');
+    changed.initEvent('change', true, false);
+    field.dispatchEvent(changed);
+  }
+
+  function openChoices(node, label) {
+    if (choicePopup || node.disabled) { return; }
+    var options = Array.prototype.filter.call(node.options, function (option) { return !option.disabled; });
+    if (!options.length) { return; }
+    var backdrop = el('div', 'choice-backdrop', null, document.body);
+    var panel = el('section', 'choice-panel', null, backdrop);
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-labelledby', 'choice-title');
+    panel.setAttribute('aria-modal', 'true');
+    el('h2', '', label, panel).id = 'choice-title';
+    var list = el('div', 'choice-options', null, panel);
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', label);
+    var index = 0;
+    var items = options.map(function (option, position) {
+      var item = el('button', 'choice-option', option.textContent, list);
+      item.type = 'button';
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', String(option.selected));
+      item.tabIndex = -1;
+      item.choiceValue = option.value;
+      item.addEventListener('click', function () { commitChoice(position); });
+      if (option.selected) { index = position; }
+      return item;
+    });
+    el('p', 'meta choice-hint', '↑ ↓ — выбрать · OK — применить · Back — закрыть', panel);
+    backdrop.addEventListener('click', function (event) { if (event.target === backdrop) { closeChoices(true); } });
+    node.setAttribute('aria-expanded', 'true');
+    choicePopup = { owner: view, key: node.getAttribute('data-key'), backdrop: backdrop, list: list, items: items, index: -1 };
+    focusChoice(index);
+  }
+
+  function choiceKey(event, key) {
+    if (!choicePopup) { return false; }
+    var index = choicePopup.index;
+    var count = choicePopup.items.length;
+    var option = choicePopup.items[index];
+    var page = Math.max(1, Math.floor(choicePopup.list.clientHeight / (option.offsetHeight || 40)) - 1);
+    if (key === 461 || key === 27 || key === 8) { closeChoices(true); }
+    else if (key === 13 || key === 32) { if (!event.repeat) { commitChoice(index); } }
+    else if (key === 38 || key === 40 || key === 9) {
+      focusChoice(index + (key === 38 || key === 9 && event.shiftKey ? -1 : 1));
+    } else if (key === 33 || key === 34 || key === 37 || key === 39 || key === 427 || key === 428) {
+      focusChoice(index + (key === 33 || key === 37 || key === 427 ? -page : page));
+    } else if (key === 36 || key === 35) { focusChoice(key === 36 ? 0 : count - 1); }
+    else { return false; }
+    event.preventDefault();
+    return true;
   }
 
   function showCatalogFilters(current, isSearch) {
@@ -954,8 +1065,13 @@
     var hls = typeof probe.canPlayType === 'function' ?
       (probe.canPlayType('application/vnd.apple.mpegurl') || probe.canPlayType('application/x-mpegURL')) : '';
     el('p', 'caption', 'Возможности движка · MP4 H.264/AAC: ' + (mp4 || 'нет ответа') + ' · HLS: ' + (hls || 'нет ответа'), screen);
-    el('pre', 'launch-environment', boot.environment().join('\n'), screen);
-    var entries = el('ul', 'events', null, screen);
+    var reading = el('section', 'diagnostic-reading', null, screen);
+    reading.tabIndex = 0;
+    reading.setAttribute('data-key', 'diagnostic-reading');
+    reading.setAttribute('role', 'region');
+    reading.setAttribute('aria-label', 'Сведения и журнал событий');
+    el('pre', 'launch-environment', boot.environment().join('\n'), reading);
+    var entries = el('ul', 'events', null, reading);
     entries.id = 'diagnostic-events';
     refreshDiagnostics();
   }
@@ -971,13 +1087,13 @@
 
   function showTrace() {
     var current = view;
-    title('Журнал запросов', 'Метод, HTTP-код, время и безопасные фрагменты тел запросов и ответов Filmix.');
+    title('Журнал запросов', '↑ ↓ — запросы · OK или → — открыть детали · ← — вернуться к списку.');
     function read() {
       current.loading = true;
       api.traces(function (entries) {
         current.loading = false;
         current.entries = entries;
-        if (view === current) { render(current.selected ? 'trace-' + current.selected : 'trace-0'); }
+        if (view === current) { render(entries.length ? 'trace-' + Math.min(current.selected || 0, entries.length - 1) : 'refresh-trace'); }
       });
     }
     button(screen, 'refresh-trace', 'Обновить журнал', read).disabled = current.loading === true;
@@ -990,15 +1106,21 @@
     var selected = Math.min(current.selected || 0, current.entries.length - 1);
     var panel = el('div', 'trace-panel', null, screen);
     var list = el('div', 'trace-list', null, panel);
+    list.setAttribute('data-scroll-region', '');
     current.entries.forEach(function (entry, index) {
       var address = entry.url.replace(/^https:\/\//, '').split('?')[0];
       var summary = (entry.status ? 'HTTP ' + entry.status : 'Без HTTP') + ' · ' + entry.method + ' · ' + address;
-      var item = button(list, 'trace-' + index, summary, function () { current.selected = index; render('trace-' + index); },
+      var item = button(list, 'trace-' + index, summary, function () { openTraceEntry(index); },
         index === selected ? 'button primary' : 'button secondary');
       item.title = summary;
+      item.setAttribute('aria-current', index === selected ? 'true' : 'false');
     });
     var entry = current.entries[selected];
     var details = el('section', 'trace-details', null, panel);
+    details.tabIndex = 0;
+    details.setAttribute('data-key', 'trace-details');
+    details.setAttribute('role', 'region');
+    details.setAttribute('aria-label', 'Запрос и ответ');
     el('h2', '', entry.status ? 'HTTP ' + entry.status : 'HTTP-ответ не получен', details);
     el('p', 'trace-url', entry.method + ' ' + entry.url, details);
     var date = new Date(entry.at);
@@ -1012,6 +1134,43 @@
     el('h2', '', 'Тело ответа', response);
     el('pre', '', entry.response || (entry.status ? 'Без тела' : 'Ответ отсутствует'), response);
     el('p', 'meta', 'Логин, пароль, cookies, токены и ссылки на видео скрыты. Журнал хранится до закрытия VFM.', details);
+    list.scrollTop = current.listScroll || 0;
+  }
+
+  function openTraceEntry(index) {
+    var list = screen.querySelector('.trace-list');
+    view.listScroll = list ? list.scrollTop : 0;
+    view.selected = index;
+    render('trace-details');
+  }
+
+  function readingKey(node, key) {
+    if (!node || (view.name !== 'trace' && view.name !== 'diagnostics')) { return false; }
+    var focus = node.getAttribute('data-key');
+    var down = key === 40 || key === 34 || key === 428;
+    var up = key === 38 || key === 33 || key === 427;
+    var byPage = key !== 38 && key !== 40;
+    if (focus === 'trace-details' && key === 37) {
+      ensureFocus('trace-' + (view.selected || 0));
+      return true;
+    }
+    if (focus === 'diagnostic-reading' || focus === 'trace-details') {
+      if (!down && !up) { return false; }
+      if (focus === 'diagnostic-reading' && up && node.scrollTop <= 1) { return false; }
+      var step = byPage ? Math.max(50, node.clientHeight - 40) : 72;
+      node.scrollTop += down ? step : -step;
+      return true;
+    }
+    var row = /^trace-(\d+)$/.exec(focus || '');
+    if (!row || !view.entries) { return false; }
+    var index = Number(row[1]);
+    if (key === 39) { openTraceEntry(index); return true; }
+    if (!down && !up) { return false; }
+    if (up && index === 0) { ensureFocus('refresh-trace'); return true; }
+    var rows = byPage ? Math.max(1, Math.floor(node.parentNode.clientHeight / (node.offsetHeight + 12)) - 1) : 1;
+    var next = Math.max(0, Math.min(view.entries.length - 1, index + (down ? rows : -rows)));
+    ensureFocus('trace-' + next);
+    return true;
   }
 
   function showExamples() { title('Проверка плеера', 'Тестовые клипы встроены в приложение и работают без сети.'); renderTiles(examples); }
@@ -1482,20 +1641,37 @@
       left: r.left, right: r.right, top: r.top, bottom: r.bottom };
   }
 
+  function focusGroup(node) {
+    var group = /(?:^|\s)(?:nav|row|chips|search|posters|featured-controls|trace-list)(?:\s|$)/;
+    for (var parent = node.parentNode; parent && parent !== shell; parent = parent.parentNode) {
+      if (group.test(parent.className || '')) { return parent; }
+    }
+    return null;
+  }
+
   document.addEventListener('keydown', function (event) {
     var key = event.keyCode || event.which;
     var node = document.activeElement;
     var timeline = activePlayer && node === activePlayer.timeline;
     var input = node && node.tagName === 'INPUT' && !timeline;
     var select = node && node.tagName === 'SELECT';
+    if (choiceKey(event, key)) { return; }
     if (key === 461 || key === 27 || (key === 8 && !input)) {
       event.preventDefault();
       if (timeline && activePlayer.cancelSeek()) { return; }
-      if (select && key === 461) { node.blur(); ensureFocus(view.name === 'sites' ? 'site-back' : view.filtersOpen ? 'filters' : 'cat-all'); return; }
+      if (view.filtersOpen && (view.name === 'catalog' || view.name === 'search')) {
+        view.filtersOpen = false; view.filterDraft = null; render('filters'); return;
+      }
       if (input && key === 461) { node.blur(); ensureFocus(view.name === 'sites' ? 'site-use' : view.name === 'account' ? 'sign-in' : 'search-submit'); }
       else { back(); }
       return;
     }
+    if (select && (key === 13 || key === 32 || (key === 40 && event.altKey))) {
+      event.preventDefault();
+      if (!event.repeat) { openChoices(node, node.choiceLabel); }
+      return;
+    }
+    if (readingKey(node, key)) { event.preventDefault(); return; }
     if (timeline && (key === 13 || key === 37 || key === 39)) {
       event.preventDefault();
       activePlayer.timelineKey(key, event.repeat);
@@ -1517,7 +1693,8 @@
       event.preventDefault();
       if (activePlayer && activePlayer.stage.className.indexOf('controls-hidden') !== -1) { activePlayer.showControls(); return; }
       if (!node || !node.getAttribute('data-key')) { ensureFocus(''); return; }
-      var next = core.selectDirection(rectangle(node), focusables(shell).filter(function (item) { return item !== node; }).map(rectangle), key);
+      var group = key === 37 || key === 39 ? focusGroup(node) : null;
+      var next = core.selectDirection(rectangle(node), focusables(group || shell).filter(function (item) { return item !== node; }).map(rectangle), key);
       if (next) { focusAndReveal(next.element); }
       preloadAfterFocus(next ? next.element : node, key);
       if (activePlayer) { activePlayer.showControls(); }

@@ -149,18 +149,26 @@
     var horizontal = key === 37 || key === 39;
     var sign = key === 37 || key === 38 ? -1 : 1;
     var best = null;
-    var bestScore = Infinity;
+    var bestGap = Infinity;
+    var bestAcross = Infinity;
     candidates.forEach(function (candidate) {
       if (candidate === current) { return; }
       var dx = candidate.x - current.x;
       var dy = candidate.y - current.y;
       var along = (horizontal ? dx : dy) * sign;
       if (along < 6) { return; }
-      var across = Math.abs(horizontal ? dy : dx);
-      var overlap = horizontal ? Math.min(current.bottom, candidate.bottom) - Math.max(current.top, candidate.top) :
-        Math.min(current.right, candidate.right) - Math.max(current.left, candidate.left);
-      var score = along + across * 3 + (overlap > 3 ? 0 : 160);
-      if (score < bestScore) { best = candidate; bestScore = score; }
+      var rowOverlap = Math.min(current.bottom, candidate.bottom) - Math.max(current.top, candidate.top);
+      var halfRow = Math.min(current.bottom - current.top, candidate.bottom - candidate.top) / 2;
+      if (horizontal ? rowOverlap < halfRow : rowOverlap >= halfRow) { return; }
+      var gap = horizontal ? (sign > 0 ? candidate.left - current.right : current.left - candidate.right) :
+        (sign > 0 ? candidate.top - current.bottom : current.top - candidate.bottom);
+      gap = Math.max(0, gap);
+      var columnGap = Math.max(0, current.left - candidate.right, candidate.left - current.right);
+      var across = horizontal ? Math.abs(dy) : columnGap * 3 + Math.abs(dx);
+      var band = horizontal ? 1 : 12;
+      if (gap < bestGap - band || (Math.abs(gap - bestGap) <= band && across < bestAcross)) {
+        best = candidate; bestGap = gap; bestAcross = across;
+      }
     });
     return best;
   }

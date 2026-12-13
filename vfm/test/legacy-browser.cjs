@@ -226,6 +226,12 @@ async function main() {
     await evaluate('document.querySelector("[data-key=score-above]").focus()');
     await evaluate(send(39));
     assert.equal(await evaluate('document.activeElement.getAttribute("data-key")'), 'filter-country');
+    await evaluate(send(13));
+    assert(await evaluate('!!document.querySelector(".choice-panel")'));
+    await evaluate(send(40));
+    await evaluate(send(461));
+    assert(await evaluate('!document.querySelector(".choice-panel") && document.activeElement.getAttribute("data-key") === "filter-country" && document.activeElement.value === ""'));
+    console.log('PASS remote Back closes a dropdown and restores its field in Chromium 38');
     await evaluate('document.querySelector("[data-key=release-year]").value="2024"; document.querySelector("[data-key=score-above]").value="250"; document.querySelector("[data-key=apply-filters]").click();');
     await until('document.querySelectorAll(".tile").length === 1 && !!document.querySelector("[data-key=item-501] .rating-badge")');
     assert(await evaluate('window.legacyCatalogue.yearFrom === 2024 && window.legacyCatalogue.yearTo === 2024 && window.legacyCatalogue.sort === "rating-desc"'));

@@ -101,6 +101,9 @@ test('remote direction, bounded per-episode history and failed storage', () => {
   assert.equal(core.selectDirection(origin, [below, right], 39), right);
   assert.equal(core.selectDirection(origin, [right, below], 40), below);
   assert.equal(core.selectDirection(origin, [right, below], 38), null);
+  assert.equal(core.selectDirection(origin, [point(90, 100)], 39), null);
+  const nearbyRow = point(155, 110);
+  assert.equal(core.selectDirection(origin, [point(51, 260), nearbyRow], 40), nearbyRow);
   const records = Array.from({ length: 61 }, (_, i) => ({ key: `7/1/${i}` }));
   const latest = { key: core.idFor(movie, { season: 1, episode: 2 }), position: 19 };
   const next = core.historyUpdate(records, latest);

@@ -559,6 +559,82 @@ test('film and series cards reflect confirmed votes and preserve counts on refus
   assert.deepEqual(await page.evaluate(() => window.testVotes), [[901, 1, 'filmix.gg'], [902, 1, 'filmix.gg']]);
 });
 
+test('remote Back closes an open list and the diagnostic panes scroll with the arrows', { timeout: 27000 }, async t => {
+  const page = await browserPage(t);
+  await page.route('https://**/*', route => route.abort());
+  await page.addInitScript(() => {
+    window.PalmServiceBridge = function () {};
+    window.PalmServiceBridge.prototype.call = function (path) {
+      const method = path.split('/').pop();
+      const result = { returnValue: true, ok: true, active: false, remembered: false, site: 'filmix.gg' };
+      if (method === 'catalog') result.cards = '<article class="shortstory" data-id="951"><h2 class="name"><a href="/film/drama/951-fixture.html">Фильм 951</a></h2></article>';
+      if (method === 'facets') result.choices = { countries: Array.from({ length: 80 }, (_, i) => ({ id: String(i + 1), name: 'Страна ' + (i + 1) })) };
+      if (method === 'trace') result.entries = Array.from({ length: 18 }, (_, i) => ({
+        at: Date.now() - i * 1000, ms: i + 50, status: 200, method: 'GET',
+        url: 'https://filmix.gg/film/pages/' + (i + 1) + '/', request: 'Запрос ' + (i + 1),
+        response: Array.from({ length: 80 }, (_, line) => 'Строка ' + (line + 1)).join('\n')
+      }));
+      setTimeout(() => this.onservicecallback?.(JSON.stringify(result)), 15);
+    };
+  });
+  const byKey = name => page.locator('[data-key="' + name + '"]');
+  const focus = () => page.evaluate(() => document.activeElement.getAttribute('data-key'));
+  await page.goto(index);
+  await byKey('item-951').waitFor();
+  await byKey('filters').click();
+  await byKey('filter-country').locator('option[value="c80"]').waitFor({ state: 'attached' });
+  const country = byKey('filter-country');
+  await country.focus();
+  await page.keyboard.press('Enter');
+  const options = page.getByRole('listbox', { name: 'Страна' });
+  await options.waitFor();
+  await page.keyboard.press('PageDown');
+  assert(await options.evaluate(node => node.scrollTop > 0));
+  assert.equal(await country.inputValue(), '');
+  await key(page, 461);
+  await options.waitFor({ state: 'detached' });
+  assert.equal(await focus(), 'filter-country');
+  assert.equal(await country.inputValue(), '');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await options.waitFor({ state: 'detached' });
+  assert.equal(await country.inputValue(), 'c1');
+  assert.equal(await focus(), 'filter-country');
+  await key(page, 461);
+  assert.equal(await focus(), 'filters');
+
+  await byKey('nav-diagnostics').click();
+  await page.evaluate(() => {
+    for (let i = 0; i < 48; i += 1) window.VFMStart.log('Проверка', 'Событие ' + i);
+  });
+  await byKey('test-player').focus();
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await focus(), 'diagnostic-reading');
+  await page.keyboard.press('ArrowDown');
+  assert(await byKey('diagnostic-reading').evaluate(node => node.scrollTop > 0));
+  await byKey('open-trace').click();
+  await byKey('trace-0').waitFor();
+  assert.equal(await focus(), 'trace-0');
+  for (let i = 0; i < 17; i += 1) await page.keyboard.press('ArrowDown');
+  assert.equal(await focus(), 'trace-17');
+  const list = page.locator('.trace-list');
+  assert(await list.evaluate(node => node.scrollTop > 0));
+  assert.equal(await byKey('trace-17').getAttribute('aria-current'), 'false');
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await focus(), 'trace-details');
+  const details = byKey('trace-details');
+  assert.match(await details.textContent(), /GET https:\/\/filmix\.gg\/film\/pages\/18\//);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('PageDown');
+  assert(await details.evaluate(node => node.scrollTop >= 100));
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await focus(), 'trace-17');
+  assert(await list.evaluate(node => node.scrollTop > 0));
+  await key(page, 461);
+  assert.equal(await focus(), 'open-trace');
+});
+
 test('remote settings select official addresses, use and save a custom address, prioritize it and remove it', { timeout: 25000 }, async t => {
   const page = await browserPage(t);
   await page.route('https://**/*', route => route.abort());
