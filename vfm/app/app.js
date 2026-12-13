@@ -200,6 +200,8 @@
     current.loading = true;
     current.error = null;
     current.retry = { page: page, replace: replace };
+    var filters = Object.create(current);
+    filters.catalogActive = function () { return current.request === request; };
     render(focusKey());
     api.catalog(current.query, page, function (error, result) {
       if (current.request !== request) { return; }
@@ -219,10 +221,10 @@
           return true;
         });
         var featured = result.featured && result.featured.length ? result.featured : page > 1 && current.result && current.result.featured;
-        current.result = { items: existing.concat(unique), next: result.next, cached: result.cached, featured: featured };
+        current.result = { items: existing.concat(unique), next: result.next, cached: result.cached, featured: featured, filtered: result.filtered };
         if (page === 1) { current.featuredShelf = null; }
-        current.countryPages = result.countryPages || null;
-        if (!current.category && /^rating-/.test(current.sort || '')) {
+        current.filterCursor = result.cursor || null;
+        if (!result.filtered && !current.category && /^rating-/.test(current.sort || '')) {
           current.result.items.sort(function (a, b) {
             if (!a.votes || !b.votes) { return (b.votes ? 1 : 0) - (a.votes ? 1 : 0); }
             return (a.votes.signed - b.votes.signed) * (current.sort === 'rating-asc' ? 1 : -1);
@@ -245,7 +247,7 @@
         }
       }
       if (view === current) { render(focus); }
-    }, current);
+    }, filters);
   }
 
   function resetCatalog(key) {
@@ -253,6 +255,7 @@
     view.firstPage = 1;
     view.result = null;
     view.featuredShelf = null;
+    view.filterCursor = null;
     view.resetFocus = key;
     catalogLoad(1, true, true);
   }
@@ -324,12 +327,14 @@
       ], current.sort || '');
       sort.addEventListener('change', function () {
         current.sort = sort.value;
+        current.autoRating = false;
         resetCatalog('sort');
       });
     }
     if (api.supportsSite) {
       button(filter, 'filters', current.filtersOpen ? 'Закрыть фильтры' : 'Фильтры', function () {
         current.filtersOpen = !current.filtersOpen;
+        if (!current.filtersOpen) { current.filterDraft = null; }
         render(current.filtersOpen ? 'release-year' : 'filters');
       }, 'chip' + (current.filtersOpen ? ' active' : ''));
     }
@@ -358,9 +363,6 @@
     typeof current.scoreAbove === 'number' ? 'Рейтинг > ' + current.scoreAbove : '', current.countryLabel,
     current.qualityMin ? 'Качество релиза от ' + current.qualityMin + 'p' : '', current.translation].filter(Boolean);
     if (applied.length) { el('p', 'caption', applied.join(' · '), screen); }
-    if (!current.category && /^rating-/.test(current.sort || '')) {
-      el('p', 'meta', 'Раздел «Все» сортируется по рейтингу среди загруженных страниц.', screen);
-    }
     if (!current.result) {
       catalogFeedback(current, screen);
       if (current.error) { button(screen, 'try-example', 'Проверить плеер', function () { enter({ name: 'examples' }); }); }
@@ -371,7 +373,8 @@
       notice(screen, 'Показан сохранённый каталог. Нажмите «Обновить каталог», чтобы проверить соединение.');
       button(screen, 'refresh-catalog', 'Обновить каталог', function () { resetCatalog('refresh-catalog'); });
     }
-    if (!items.length) { notice(screen, current.result.next ? 'На загруженной странице совпадений нет. Можно проверить следующие страницы Filmix.' :
+    if (!items.length) { notice(screen, current.result.next ? (current.result.filtered ?
+      'На проверенных страницах совпадений пока нет. Продолжите поиск.' : 'На загруженной странице совпадений нет. Можно проверить следующие страницы Filmix.') :
       'Нет карточек по этим условиям. Попробуйте изменить поиск или фильтры.'); }
     else { renderTiles(items); }
 
@@ -380,11 +383,12 @@
       button(pager, 'previous', 'К началу каталога', function () { catalogLoad(1, true, false); });
     }
     var pages = current.firstPage === current.page ? current.page : current.firstPage + '–' + current.page;
-    el('span', 'caption', 'Страницы Filmix: ' + pages + '\u00a0\u00a0', pager);
+    el('span', 'caption', (current.result.filtered ? 'Страницы результатов: ' : 'Страницы Filmix: ') + pages + '\u00a0\u00a0', pager);
     catalogFeedback(current, pager);
     if (current.result.next && !current.error) {
       var full = catalogFull(current);
-      button(pager, 'next', current.loading ? 'Загрузка…' : full ? 'Следующие страницы' : 'Загрузить ещё', function () {
+      button(pager, 'next', current.loading ? 'Загрузка…' : current.result.filtered && items.length < 16 ? 'Продолжить поиск' :
+        full ? 'Следующие страницы' : 'Загрузить ещё', function () {
         catalogNext(full);
       });
     }
@@ -531,13 +535,16 @@
   function showCatalogFilters(current, isSearch) {
     var panel = el('form', 'catalog-filters', null, screen);
     var fields = el('div', 'chips', null, panel);
+    function draft(key, applied) {
+      return current.filterDraft && current.filterDraft[key] !== undefined ? current.filterDraft[key] : applied;
+    }
     var exact = current.yearFrom && current.yearFrom === current.yearTo ? String(current.yearFrom) : '';
     var mode = exact || (current.yearFrom || current.yearTo ? 'range' : '');
     var years = [['', 'Любой']];
     for (var year = new Date().getUTCFullYear() + 1; year >= 1902; year -= 1) { years.push([String(year), String(year)]); }
-    var date = selectField(fields, 'release-year', 'Год выпуска', [years[0], ['range', 'Диапазон']].concat(years.slice(1)), mode);
-    var first = selectField(fields, 'first-year', 'Год от', years, String(current.yearFrom || ''));
-    var last = selectField(fields, 'last-year', 'Год до', years, String(current.yearTo || ''));
+    var date = selectField(fields, 'release-year', 'Год выпуска', [years[0], ['range', 'Диапазон']].concat(years.slice(1)), draft('mode', mode));
+    var first = selectField(fields, 'first-year', 'Год от', years, draft('first', String(current.yearFrom || '')));
+    var last = selectField(fields, 'last-year', 'Год до', years, draft('last', String(current.yearTo || '')));
     function showRange() {
       first.parentNode.hidden = date.value !== 'range';
       last.parentNode.hidden = date.value !== 'range';
@@ -548,21 +555,27 @@
     var scoreFrame = el('label', 'filter-field', 'Рейтинг Filmix · больше', fields);
     var score = el('input', 'field', null, scoreFrame);
     score.type = 'number'; score.step = '1'; score.placeholder = '250';
-    score.value = typeof current.scoreAbove === 'number' ? String(current.scoreAbove) : '';
+    score.value = draft('score', typeof current.scoreAbove === 'number' ? String(current.scoreAbove) : '');
     score.setAttribute('data-key', 'score-above');
     var country = isSearch ? null : selectField(fields, 'filter-country', 'Страна', [['', 'Любая']], '');
     var quality = selectField(fields, 'filter-quality', 'Качество релиза', [['', 'Любое'], ['480', 'От 480p'], ['720', 'От 720p'],
-      ['1080', 'От 1080p'], ['2160', '4K']], String(current.qualityMin || ''));
+      ['1080', 'От 1080p'], ['2160', '4K']], draft('quality', String(current.qualityMin || '')));
     var translation = selectField(fields, 'filter-translation', 'Озвучка', [['', 'Любая']], '');
+    function preserveFields() {
+      current.filterDraft = { mode: date.value, first: first.value, last: last.value, score: score.value, quality: quality.value,
+        country: country ? country.value : '', translation: translation.value };
+    }
+    panel.addEventListener('change', preserveFields);
+    panel.addEventListener('input', preserveFields);
     function fillChoices(node, choices, selected) {
       while (node.options.length > 1) { node.remove(1); }
       choices.forEach(function (item) { el('option', '', item[1], node).value = item[0]; });
       node.value = selected || '';
     }
     function loadOptions(facets) {
-      fillChoices(translation, facets.translation.map(function (entry) { return [entry.name, entry.name]; }), current.translation);
+      fillChoices(translation, facets.translation.map(function (entry) { return [entry.id, entry.name]; }), draft('translation', current.translationId));
       if (country) {
-        fillChoices(country, facets.countries.map(function (entry) { return ['c' + entry.id, entry.name]; }), current.country);
+        fillChoices(country, facets.countries.map(function (entry) { return ['c' + entry.id, entry.name]; }), draft('country', current.country));
       }
     }
     if (catalogFacets) { loadOptions(catalogFacets); }
@@ -587,9 +600,15 @@
       current.country = country ? country.value : '';
       current.countryLabel = current.country ? country.options[country.selectedIndex].textContent : '';
       current.qualityMin = Number(quality.value) || undefined;
-      current.translation = translation.value;
-      if (!isSearch && typeof current.scoreAbove === 'number' && !current.sort) { current.sort = 'rating-desc'; }
+      current.translationId = translation.value;
+      current.translation = current.translationId ? translation.options[translation.selectedIndex].textContent : '';
+      if (!isSearch && typeof current.scoreAbove === 'number' && !current.sort) {
+        current.sort = 'rating-desc'; current.autoRating = true;
+      } else if (typeof current.scoreAbove !== 'number' && current.autoRating) {
+        current.sort = ''; current.autoRating = false;
+      }
       current.filtersOpen = false;
+      current.filterDraft = null;
       resetCatalog('filters');
     }
     var row = el('div', 'row', null, panel);

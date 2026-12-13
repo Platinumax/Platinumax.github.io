@@ -342,7 +342,7 @@ test('website profile, combined rating filter, and sanitized trace through the s
     window.PalmServiceBridge.prototype.call = function (path, raw) {
       const method = path.split('/').pop();
       const data = JSON.parse(raw);
-      const card = (id, year, signed) => `<article class="shortstory" data-id="${id}"><h2 class="name"><a href="https://filmix.gg/film/triller/${id}-test.html">Карточка ${id}</a></h2><span class="item year">${year}</span><span class="like"><span class="count">+${signed}</span><span class="ratePos">450</span><span class="rateNeg">170</span></span></article>`;
+      const card = (id, year, signed, quality = '2160') => `<article class="shortstory" data-id="${id}"><h2 class="name"><a href="https://filmix.gg/film/triller/${id}-test.html">Карточка ${id}</a></h2><span class="item year">${year}</span><span class="quality">${quality}</span><span class="like"><span class="count">+${signed}</span><span class="ratePos">450</span><span class="rateNeg">170</span></span></article>`;
       let response = { returnValue: true, ok: true, active: true, remembered: true };
       if (method === 'profile') response.profile = { name: 'fixture_login', plan: 'free' };
       if (method === 'catalog') {
@@ -350,7 +350,14 @@ test('website profile, combined rating filter, and sanitized trace through the s
         response = { returnValue: true, ok: true, cards: card(401, 2024, 280) + card(402, 2024, 250) + card(403, 2025, 315), navigation: '' };
         if (data.country) {
           window.countryCatalogue = (window.countryCatalogue || []).concat([data.category, data.page]);
-          response.cards = card(data.category === 's0' ? 411 : 412, 2024, 280);
+          if (data.category === 's0') {
+            response.cards = data.page === 1 ? Array.from({ length: 8 }, (_, i) => card(410 + i, 2024, 500 - i, 'HDR 4К')).join('') + card(440, 2024, 360, '1080') :
+              Array.from({ length: 12 }, (_, i) => card(420 + i, 2025, 350 - i)).join('');
+            response.next = data.page === 1;
+          } else if (data.category === 's7') {
+            response.cards = Array.from({ length: 8 }, (_, i) => card(460 + i, 2024, 480 - i)).join('');
+          } else { response.cards = card(480 + Number(data.category.slice(1)), 2024, 250); }
+          window.combinedOptions = [data.yearFrom, data.yearTo, data.qualityMin, data.translationId];
         }
       }
       if (method === 'facets') response = { returnValue: true, ok: true, choices: { countries: [{ id: '2', name: 'США' }], translation: [{ id: '1', name: 'Дублированный' }] } };
@@ -382,12 +389,25 @@ test('website profile, combined rating filter, and sanitized trace through the s
   await page.keyboard.press('ArrowLeft');
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-key')), 'score-above');
   await byKey('filter-country').selectOption('c2');
+  await byKey('release-year').selectOption('range');
+  await byKey('first-year').selectOption('2024');
+  await byKey('last-year').selectOption('2025');
+  await byKey('filter-quality').selectOption('2160');
+  await byKey('filter-translation').selectOption('1');
   await byKey('apply-filters').click();
-  await byKey('item-411').waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.tile').length === 16);
+  assert.deepEqual(await page.locator('.tile').evaluateAll(nodes => nodes.map(node => Number(node.dataset.key.slice(5)))),
+    [...Array.from({ length: 8 }, (_, i) => 410 + i), ...Array.from({ length: 8 }, (_, i) => 460 + i)]);
+  assert.deepEqual(await page.evaluate(() => window.combinedOptions), [2024, 2025, 2160, '1']);
   await byKey('next').click();
-  await byKey('item-412').waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.tile').length === 28);
   assert.equal(await byKey('item-411').count(), 1);
-  assert.deepEqual(await page.evaluate(() => window.countryCatalogue), ['s0', 1, 's7', 1]);
+  assert.equal(await byKey('item-440').count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.countryCatalogue), ['s0', 1, 's7', 1, 's14', 1, 's93', 1, 's0', 2]);
+  await byKey('filters').click();
+  await byKey('clear-filters').click();
+  await byKey('item-401').waitFor();
+  assert.equal(await byKey('sort').inputValue(), '');
   await byKey('nav-diagnostics').click();
   await byKey('open-trace').click();
   await page.getByText('AUTHORIZED', { exact: true }).waitFor();

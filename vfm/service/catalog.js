@@ -2,6 +2,8 @@
 
 var transport = require('./transport');
 var categories = { s0: 'film', s7: 'seria', s14: 'mults', s93: 'multser' };
+var qualityFacets = { 720: ['q2', 'q4', 'q6', 'q8', 'qg', 'qh'],
+  1080: ['q2', 'q4', 'q6', 'q8', 'qh'], 2160: ['q4', 'q8'] };
 
 function year(value) {
   return typeof value === 'number' && value === Math.floor(value) && value >= 1902 && value <= new Date().getUTCFullYear() + 1;
@@ -18,6 +20,8 @@ function selection(data) {
   if (!year(minYear) || !year(maxYear) || minYear > maxYear) { return null; }
   var country = typeof data.country === 'string' && /^c\d{1,4}$/.test(data.country) ? data.country : '';
   if (data.country && (!country || !category)) { return null; }
+  var translation = typeof data.translationId === 'string' && /^\d{1,4}$/.test(data.translationId) ? data.translationId : '';
+  if (data.translationId && !translation) { return null; }
   var query = typeof data.query === 'string' ? data.query.trim().slice(0, 100) : '';
   if (query) { return searchRequest(query, page, minYear, maxYear); }
   var suffix = page > 1 ? 'pages/' + page + '/' : '';
@@ -27,17 +31,21 @@ function selection(data) {
     path += genre[1] + '/';
   }
   var facets = [];
-  if (country) { facets.push(country); }
+  if (country) { facets.push([country]); }
   if (category && (data.yearFrom || data.yearTo)) {
-    facets.push('y' + minYear);
-    if (minYear !== maxYear) { facets.push('y' + maxYear); }
+    var years = [];
+    for (var value = minYear; value <= maxYear; value += 1) { years.push('y' + value); }
+    facets.push(years);
   }
+  if (category && Object.prototype.hasOwnProperty.call(qualityFacets, data.qualityMin)) { facets.push(qualityFacets[data.qualityMin]); }
+  if (category && translation) { facets.push(['t' + translation]); }
   if (facets.length) {
-    path += facets.join('-') + (!suffix && country && facets.length > 1 ? '' : '/');
+    path += facets.map(function (group) { return group.join('-'); }).join('-') + (!suffix && facets.length > 1 ? '' : '/');
   }
   var route = '/' + path + suffix;
-  if (category && /^(rating-asc|rating-desc)$/.test(data.sort || '')) {
-    return { route: route, page: route, fields: { dlenewssortby: 'rating', dledirection: data.sort.slice(7),
+  if (category && /^(rating-asc|rating-desc|year)$/.test(data.sort || '')) {
+    return { route: route, page: route, fields: { dlenewssortby: data.sort === 'year' ? 'year' : 'rating',
+      dledirection: data.sort === 'rating-asc' ? 'asc' : 'desc',
       set_new_sort: 'dle_sort_cat', set_direction_sort: 'dle_direction_cat' } };
   }
   return { route: route };
@@ -109,7 +117,8 @@ function load(send, data, respond) {
         if (Number(match[1]) > data.page) { batch.next = true; break; }
       }
     }
-    if (!request.search && data.country && !batch.cards && /\bid=["']dle-content["'][^>]*>\s*<script>\s*var\s+filter_data\s*=\s*\{/i.test(html)) {
+    if (!request.search && (data.country || data.yearFrom || data.yearTo || data.qualityMin || data.translationId || data.genre) &&
+        !batch.cards && /\bid=["']dle-content["'][^>]*>\s*<script>\s*var\s+filter_data\s*=\s*\{/i.test(html)) {
       batch.empty = true;
     }
     if ((!batch.cards && !batch.empty) || batch.cards.length + batch.navigation.length > 180000) {

@@ -13,6 +13,13 @@ test('Filmix.gg catalogue routes keep category, genre and page on the same host'
   assert.equal(ranked.route, '/film/c2-y2024/pages/2/');
   assert.equal(ranked.fields.dledirection, 'desc');
   assert.equal(catalog.selection({ page: 1, category: 's0', yearFrom: 2025, yearTo: 2024 }), null);
+  const combined = catalog.selection({ page: 1, category: 's0', country: 'c2', yearFrom: 2022, yearTo: 2024,
+    genre: 'web-triller', qualityMin: 2160, translationId: '1', sort: 'year' });
+  assert.equal(combined.route, '/film/triller/c2-y2022-y2023-y2024-q4-q8-t1');
+  assert.deepEqual([combined.fields.dlenewssortby, combined.fields.dledirection], ['year', 'desc']);
+  assert.equal(catalog.selection({ page: 2, category: 's7', translationId: '10' }).route, '/seria/t10/pages/2/');
+  assert.equal(catalog.selection({ page: 1, category: 's0', qualityMin: 1080 }).route, '/film/q2-q4-q6-q8-qh/');
+  assert.equal(catalog.selection({ page: 1, category: 's0', translationId: '1-q4' }), null);
 });
 
 test('Website search gets title results and reads the website pagination callback', async () => {
@@ -39,7 +46,7 @@ test('An empty verified search can be displayed while an unrecognized page fails
   assert.equal((await call('<h1>Unexpected page</h1>')).ok, false);
 });
 
-test('Empty country sections use the Filmix filter markup and preserve network errors', async () => {
+test('Empty catalogue facets use the Filmix filter markup and preserve network errors', async () => {
   const load = (status, body) => new Promise(resolve => catalog.load((jar, route, fields, done) => {
     assert.equal(route, '/multser/c30-y2024');
     done(null, status, body);
@@ -48,6 +55,11 @@ test('Empty country sections use the Filmix filter markup and preserve network e
   assert.equal((await load(200, body)).empty, true);
   assert.equal((await load(503, body)).status, 503);
   assert.equal((await load(200, '<title>Unexpected</title>')).ok, false);
+  const quality = await new Promise(resolve => catalog.load((jar, route, fields, done) => {
+    assert.equal(route, '/multser/y2024-q4-q8-t1');
+    done(null, 200, body);
+  }, { page: 1, category: 's93', yearFrom: 2024, yearTo: 2024, qualityMin: 2160, translationId: '1' }, resolve));
+  assert.equal(quality.empty, true);
 });
 
 test('Homepage document request returns the public Filmix shelf alongside the catalogue', async () => {
