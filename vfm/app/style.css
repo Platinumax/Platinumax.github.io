@@ -40,6 +40,7 @@ h2 { font-size: 22px; letter-spacing: -.015em; }
 .hero-content .button { margin-top: 13px; }
 .featured-shelf { margin: 0 0 23px; }
 .featured-shelf h1 { font-size: 33px; margin-bottom: 12px; }
+.featured-status { margin-left: 14px; color: #bac0cc; font-size: 15px; font-weight: normal; }
 .featured-controls, .featured-track { display: -webkit-flex; display: flex; }
 .featured-controls { -webkit-align-items: center; align-items: center; }
 .featured-track { -webkit-flex: 1; flex: 1; min-width: 0; }

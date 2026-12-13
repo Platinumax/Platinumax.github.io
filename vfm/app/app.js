@@ -17,6 +17,7 @@
   var stack = [];
   var activePlayer = null;
   var catalogWindow = 72;
+  var featuredLimit = 50;
   var restoreError = null;
   var catalogFacets = null;
   var facetListeners = null;
@@ -219,6 +220,7 @@
         });
         var featured = result.featured && result.featured.length ? result.featured : page > 1 && current.result && current.result.featured;
         current.result = { items: existing.concat(unique), next: result.next, cached: result.cached, featured: featured };
+        if (page === 1) { current.featuredShelf = null; }
         current.countryPages = result.countryPages || null;
         if (!current.category && /^rating-/.test(current.sort || '')) {
           current.result.items.sort(function (a, b) {
@@ -250,6 +252,7 @@
     view.page = 1;
     view.firstPage = 1;
     view.result = null;
+    view.featuredShelf = null;
     view.resetFocus = key;
     catalogLoad(1, true, true);
   }
@@ -405,31 +408,84 @@
     button(content, 'featured-card', 'Открыть карточку', function () { details(feature); }, 'button primary');
   }
 
-  function showFeatured(current, items) {
+  function showFeatured(current, original) {
+    var shelf = current.featuredShelf;
+    if (!shelf) {
+      shelf = current.featuredShelf = { items: original.slice(0, featuredLimit), offset: 0,
+        nextPage: 1, more: !current.result.cached && original.length < featuredLimit };
+    }
+    var items = shelf.items;
     var section = el('section', 'featured-shelf', null, screen);
     var heading = el('h1', '', 'Подборка Filmix', section);
     heading.id = 'featured-heading';
     section.setAttribute('aria-labelledby', heading.id);
+    var status = el('span', 'featured-status', '', heading);
+    status.setAttribute('role', 'status');
     var controls = el('div', 'featured-controls', null, section);
-    var visible = Math.min(items.length, window.innerWidth >= 1000 ? 7 : window.innerWidth >= 740 ? 5 : 4);
-    var offset = (current.featuredOffset || 0) % items.length;
+    var columns = window.innerWidth >= 1000 ? 7 : window.innerWidth >= 740 ? 5 : 4;
+    var visible = Math.min(items.length, columns);
+    var pendingMove;
 
-    function at(slot) { return items[(offset + slot + items.length) % items.length]; }
-    function move(amount, key) {
-      offset = (offset + amount + items.length) % items.length;
-      current.featuredOffset = offset;
+    function at(slot) { return items[(shelf.offset + slot + items.length) % items.length]; }
+    function feedback() {
+      if (view !== current) { return; }
+      var indicator = screen.querySelector('.featured-status');
+      if (!indicator) { return; }
+      indicator.textContent = shelf.loading ? 'Загружаем ещё фильмы…' :
+        shelf.failed ? 'Подборка не загрузилась полностью. Нажмите вправо ещё раз.' : '';
+    }
+    function loadMore() {
+      if (!shelf.more || shelf.loading) { return; }
+      shelf.loading = true;
+      shelf.failed = false;
+      feedback();
+      api.catalog('', shelf.nextPage, function (error, result) {
+        if (current.featuredShelf !== shelf) { return; }
+        shelf.loading = false;
+        shelf.failed = !!error;
+        if (!error) {
+          var seen = {};
+          items.forEach(function (item) { seen[item.id] = true; });
+          result.items.forEach(function (item) {
+            if (items.length < featuredLimit && item.section === 's0' && item.page && !seen[item.id]) {
+              seen[item.id] = true;
+              items.push(item);
+            }
+          });
+          shelf.nextPage += 1;
+          shelf.more = result.next && items.length < featuredLimit && shelf.nextPage <= 5;
+        }
+        feedback();
+        if (view !== current || !screen.contains(controls)) { return; }
+        var advance = pendingMove;
+        pendingMove = null;
+        if (advance && !error && focusKey() === advance.focus) { move(1, advance.key, advance.target); }
+      }, { category: 's0', siteOnly: true });
+    }
+    function move(amount, key, target) {
+      if (amount > 0 && shelf.more && shelf.offset + visible >= items.length) {
+        pendingMove = { key: key, focus: focusKey(), target: target };
+        loadMore();
+        return;
+      }
+      if (items.length <= visible && !shelf.more) { return; }
+      pendingMove = null;
+      if (amount < 0 && shelf.more && shelf.offset === 0) { return; }
+      shelf.offset = (shelf.offset + amount + items.length) % items.length;
       draw();
-      ensureFocus(key);
+      ensureFocus(key || 'selection-' + items[(target + items.length) % items.length].id);
+      if (amount > 0 && !shelf.failed && shelf.offset + visible >= items.length - 2) { loadMore(); }
     }
     function draw() {
       controls.textContent = '';
-      if (items.length > visible) {
+      if (items.length > visible || shelf.more) {
         button(controls, 'selection-prev', '‹', function () { move(-1, 'selection-prev'); }, 'featured-arrow')
           .setAttribute('aria-label', 'Предыдущая карточка подборки');
       }
       var track = el('div', 'featured-track', null, controls);
+      visible = Math.min(items.length, columns);
       for (var slot = 0; slot < visible; slot += 1) { placeFeatured(track, at(slot), slot); }
-      if (items.length > visible) {
+      if (items.length > visible || shelf.more) {
         button(controls, 'selection-next', '›', function () { move(1, 'selection-next'); }, 'featured-arrow')
           .setAttribute('aria-label', 'Следующая карточка подборки');
       }
@@ -437,10 +493,10 @@
     current.featuredArrow = function (slot, delta) {
       var target = slot + delta;
       if (target >= 0 && target < visible) { ensureFocus('selection-' + at(target).id); return; }
-      if (items.length <= visible) { return; }
-      move(delta, 'selection-' + at(target).id);
+      move(delta, '', shelf.offset + target);
     };
     draw();
+    feedback();
   }
 
   function placeFeatured(track, item, slot) {

@@ -394,22 +394,32 @@ test('website profile, combined rating filter, and sanitized trace through the s
   assert.match(await page.locator('.trace-details').textContent(), /HTTP 200.*POST https:\/\/filmix\.gg.*login_password=\[скрыто\]/s);
 });
 
-test('Filmix homepage shelf moves one item at a time and restores the selected card on Back', { timeout: 22000 }, async t => {
+test('Filmix shelf restores focus and lazily grows to 50 distinct items in site order', { timeout: 28000 }, async t => {
   const page = await browserPage(t);
   await page.route('https://**/*', route => route.abort());
   await page.addInitScript(() => {
+    window.shelfCataloguePages = [];
     window.PalmServiceBridge = function () {};
-    window.PalmServiceBridge.prototype.call = function (path) {
+    window.PalmServiceBridge.prototype.call = function (path, body) {
       const catalog = path.endsWith('/catalog');
+      const data = JSON.parse(body);
       const slide = id => `<li><a href="https://filmix.gg/film/triller/${id}-fixture.html"><img class="film-poster" title="Подборка ${id}" alt="Подборка ${id}, 2026" src="https://thumbs.filmix.gg/posters/1/thumbs/w160/${id}.jpg"><div class="film-name">Короткое</div></a></li>`;
-      const featured = Array.from({ length: 9 }, (_, index) => slide(701 + index)).join('') + slide(702) + '<li><a href="https://example.net/film/100-another.html"><img class="film-poster" title="Лишнее"></a></li>';
-      const cards = '<article class="shortstory" data-id="200"><h2 class="name"><a href="https://filmix.gg/film/triller/200-catalog.html">Обычный каталог</a></h2></article>';
-      const reply = catalog ? { returnValue:true, ok:true, featured, cards, navigation:'' } : { returnValue:true, ok:true, active:false, remembered:false };
+      const article = id => `<article class="shortstory" data-id="${id}"><h2 class="name"><a href="https://filmix.gg/film/triller/${id}-catalog.html">Фильм ${id}</a></h2></article>`;
+      const featured = Array.from({ length: 20 }, (_, index) => slide(701 + index)).join('') + slide(702) + '<li><a href="https://example.net/film/100-another.html"><img class="film-poster" title="Лишнее"></a></li>';
+      let reply = catalog ? { returnValue:true, ok:true, featured, cards:article(200), navigation:'' } : { returnValue:true, ok:true, active:false, remembered:false };
+      if (catalog && data.category === 's0') {
+        window.shelfCataloguePages.push(data.page);
+        const start = data.page === 1 ? 721 : 736;
+        const cards = article(708) + Array.from({ length: data.page === 1 ? 15 : 16 }, (_, index) => article(start + index)).join('');
+        reply = window.shelfCataloguePages.length === 1 ? { returnValue:true, ok:false, code:'network' } :
+          { returnValue:true, ok:true, cards, navigation:'', next:true };
+      }
       setTimeout(() => this.onservicecallback?.(JSON.stringify(reply)), 20);
     };
   });
   const byKey = name => page.locator(`[data-key="${name}"]`);
   const focus = () => page.evaluate(() => document.activeElement.getAttribute('data-key'));
+  const catalogueReads = () => page.evaluate(() => window.shelfCataloguePages);
   await page.goto(index);
   await byKey('selection-701').waitFor();
   assert.equal(await page.locator('.featured-card').count(), 7);
@@ -425,8 +435,24 @@ test('Filmix homepage shelf moves one item at a time and restores the selected c
   assert.equal(await focus(), 'selection-708');
   await byKey('selection-prev').click();
   assert.equal(await page.locator('.featured-card').first().getAttribute('data-key'), 'selection-701');
+  assert.deepEqual(await catalogueReads(), []);
+  await byKey('selection-701').focus();
+  for (let id = 702; id <= 750; id++) {
+    await page.keyboard.press('ArrowRight');
+    if (id === 718) {
+      await page.getByText('Подборка не загрузилась полностью.', { exact: false }).waitFor();
+      assert.deepEqual(await catalogueReads(), [1]);
+    }
+    if (id === 721 || id === 736) { await byKey(`selection-${id}`).waitFor(); }
+    assert.equal(await focus(), `selection-${id}`);
+  }
+  assert.deepEqual(await catalogueReads(), [1, 1, 2]);
+  assert.equal(await page.locator('.featured-card').count(), 7);
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await focus(), 'selection-701');
+  assert.deepEqual(await catalogueReads(), [1, 1, 2]);
   await byKey('cat-s0').click();
-  await byKey('item-200').waitFor();
+  await byKey('item-721').waitFor();
   assert.equal(await page.locator('.featured-card').count(), 0);
 });
 

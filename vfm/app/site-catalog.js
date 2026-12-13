@@ -162,7 +162,7 @@
         }, filters);
       }
       website(data, function (error, result) {
-        if (error && error.code === 'search_short') { done(error); return; }
+        if (error && (filters.siteOnly || error.code === 'search_short')) { done(error); return; }
         if (error) { fallback(error); return; }
         if (key && result.items.length) {
           var previous = storage.get(key, null);
