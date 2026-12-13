@@ -476,6 +476,86 @@ test('Filmix shelf restores focus and lazily grows to 50 distinct items in site 
   assert.equal(await page.locator('.featured-card').count(), 0);
 });
 
+test('remote settings select official addresses, use and save a custom address, prioritize it and remove it', { timeout: 25000 }, async t => {
+  const page = await browserPage(t);
+  await page.route('https://**/*', route => route.abort());
+  await page.addInitScript(() => {
+    let site = 'filmix.gg';
+    let version = 1;
+    let signedIn = false;
+    const settings = { mode: 'auto', manual: '', priority: '', custom: [] };
+    window.verifiedVfmLogins = [];
+    window.PalmServiceBridge = function () {};
+    window.PalmServiceBridge.prototype.call = function (path, raw) {
+      const command = path.split('/').pop();
+      const data = JSON.parse(raw);
+      let extra = {};
+      if (command === 'siteSettings') {
+        if (data.action) {
+          version += 1;
+          signedIn = false;
+          if (data.action === 'select') {
+            settings.mode = data.mode; settings.manual = data.mode === 'manual' ? data.host : '';
+            site = settings.manual || settings.priority || 'filmix.gg';
+          }
+          if (data.action === 'use' || data.action === 'add') {
+            settings.mode = 'manual'; settings.manual = site = data.host;
+            if (data.action === 'add') settings.custom = [data.host];
+          }
+          if (data.action === 'priority') { settings.priority = site = data.host; settings.mode = 'auto'; }
+          if (data.action === 'remove') {
+            settings.custom = []; settings.priority = settings.manual = ''; settings.mode = 'auto'; site = 'filmix.gg';
+          }
+        }
+        extra.settings = settings;
+      }
+      if (command === 'signIn') {
+        window.verifiedVfmLogins.push(data.site);
+        signedIn = site === data.site;
+      }
+      if (command === 'profile') extra.profile = { name: 'test-user', plan: 'free' };
+      if (command === 'catalog') extra.cards = '<article class="shortstory" data-id="801"><h2 class="name"><a href="/film/drama/801-film.html">Карточка</a></h2></article>';
+      const reply = JSON.stringify({ returnValue: true, ok: true, site, siteVersion: version, active: signedIn, remembered: signedIn, ...extra });
+      setTimeout(() => this.onservicecallback?.(reply), 10);
+    };
+  });
+  const key = name => page.locator('[data-key="' + name + '"]');
+  await page.goto(index);
+  await key('item-801').waitFor();
+  await key('nav-account').click();
+  await key('site-settings').click();
+  assert.deepEqual(await key('site-mode').locator('option').evaluateAll(nodes => nodes.map(node => node.value)),
+    ['auto', 'filmix.gg', 'filmix.moe', 'filmix.lat']);
+  await key('site-mode').selectOption('filmix.lat');
+  await page.getByText('Сейчас используется filmix.lat').waitFor();
+  await key('site-back').click();
+  await key('login').fill('test-user');
+  await key('password').fill('fixture-pass');
+  await key('sign-in').click();
+  await page.getByText(/Вход на Filmix\.lat подтверждён/).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.verifiedVfmLogins), ['filmix.lat']);
+  await key('site-settings').click();
+  await key('site-address').fill('http://mirror.film.org');
+  await key('site-use').click();
+  await page.getByText('Введите домен или HTTPS-адрес без пути и порта.').waitFor();
+  await key('site-address').fill('https://mirror.film.org/');
+  await key('site-address').press('Enter');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.key), 'site-use');
+  await key('site-use').click();
+  await page.getByText('Сейчас используется mirror.film.org').waitFor();
+  assert.equal(await key('site-remove-0').count(), 0);
+  await key('site-address').fill('mirror.film.org');
+  await key('site-add').click();
+  await key('site-remove-0').waitFor();
+  await key('site-priority').selectOption('mirror.film.org');
+  await page.getByText('Порядок «Авто» · mirror.film.org → filmix.gg → filmix.moe → filmix.lat').waitFor();
+  assert.equal(await key('site-mode').inputValue(), 'auto');
+  await key('site-remove-0').click();
+  await page.getByText('Сейчас используется filmix.gg').waitFor();
+  assert.equal(await key('site-mode').inputValue(), 'auto');
+  assert.equal(await key('site-remove-0').count(), 0);
+});
+
 test('startup restores the saved session, retries safely and persists logout', { timeout: 25000 }, async t => {
   const page = await browserPage(t);
   const refreshes = [];

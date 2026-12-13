@@ -1,9 +1,9 @@
 /* Filmix TV HTTPS adapter. Routes and wire contracts are listed in RESEARCH.md. */
 (function (root, factory) {
   'use strict';
-  if (typeof module === 'object' && module.exports) { module.exports = factory(require('./core'), require('../service/trace')); }
-  else { root.VFMFilmix = factory(root.VFMCore, root.VFMTrace); }
-}(this, function (core, traceApi) {
+  if (typeof module === 'object' && module.exports) { module.exports = factory(require('./core'), require('../service/trace'), require('../service/hosts')); }
+  else { root.VFMFilmix = factory(root.VFMCore, root.VFMTrace, root.VFMHosts); }
+}(this, function (core, traceApi, hosts) {
   'use strict';
 
   var base = core.origin + '/api-fx';
@@ -325,7 +325,7 @@
       var job = queue.shift();
       active += 1;
       nextStart = Date.now() + 400;
-      log('Карточка Filmix', 'Запрос отправляется · filmix.gg');
+      log('Карточка Filmix', 'Запрос отправляется · ' + job.url.split('/')[2]);
       requestText(job.url, 'GET', {}, null, 7000, function (error, body, status) {
         log('Карточка Filmix', networkResult(error, status));
         if (error && error.status === 429) {
@@ -360,9 +360,11 @@
       });
     }
 
-    function load(url, done, priority, id) {
+    function load(url, done, priority, id, site) {
       id = core.integer(id) || url;
-      if (!/^https:\/\/filmix\.gg\/(?:film|seria|mults|multser)\/[a-z0-9_/-]+\.html$/i.test(url)) { done(null); return; }
+      var path = hosts.cardPath(url, site || 'filmix.gg', true);
+      if (!path) { done(null); return; }
+      url = 'https://' + (site || 'filmix.gg') + path;
       if (cache[id] && cache[id].until > Date.now()) { done(cache[id].page); return; }
       if (pending[id]) {
         var existing = pending[id];

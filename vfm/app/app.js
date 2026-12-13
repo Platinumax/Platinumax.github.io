@@ -11,7 +11,7 @@
   var api = window.VFMSiteAccount.attach(filmix.create(filmix.transport, storage, log), log, storage, function () {
     if (view.name === 'account' && api.account() === 'active') { render(focusKey()); }
     else { refreshAccountChrome(); }
-  });
+  }, websiteChanged);
   var loadMetadata = filmix.createMetadata(log, storage);
   var view = { name: 'catalog', page: 1, category: '', genre: '', query: '' };
   var stack = [];
@@ -54,6 +54,10 @@
     if (error.code === 'timeout') { return 'Filmix не ответил вовремя. Повторите попытку.'; }
     if (error.code === 'network') { return 'Нет доступа к Filmix по HTTPS. Проверьте сеть и дату телевизора. Подробности в диагностике.'; }
     if (error.code === 'credentials') { return 'Введите логин и пароль Filmix.'; }
+    if (error.code === 'site_address') { return 'Введите домен или HTTPS-адрес без пути и порта.'; }
+    if (error.code === 'site_format') { return 'На этом адресе не найден совместимый веб-каталог Filmix.'; }
+    if (error.code === 'site_limit') { return 'Список своих адресов заполнен. Удалите один адрес перед добавлением.'; }
+    if (error.code === 'site_changed') { return 'Адрес Filmix изменился. Проверьте его и повторите действие.'; }
     if (error.code === 'search_short') { return 'Введите не менее двух символов для поиска.'; }
     if (error.code === 'busy') { return 'Запрос входа уже выполняется.'; }
     if (error.code === 'service') { return 'Служба входа VFM недоступна. Проверьте установку IPK или выберите вход через ТВ API.'; }
@@ -187,6 +191,7 @@
     if (view.name === 'trace') { showTrace(); }
     if (view.name === 'examples') { showExamples(); }
     if (view.name === 'account') { showAccount(); }
+    if (view.name === 'sites') { showSites(); }
     if (view.name === 'player') { showPlayer(); }
     if (view.name === 'exit') { showExit(); }
     ensureFocus(key || (view.name === 'catalog' ? 'cat-all' : ''));
@@ -673,7 +678,7 @@
         loadMetadata(tile.voteUrl, function (page) {
           if (page) { paintVotes(tile); }
           scheduleVotes();
-        }, false, tile.voteId);
+        }, false, tile.voteId, api.site && api.site());
       }
     });
   }
@@ -757,7 +762,7 @@
         current.description = page.description;
         current.votes = page.votes || current.votes;
         if ((page.description || page.votes) && view === current) { render(focusKey()); }
-      }, true, item.id);
+      }, true, item.id, api.site && api.site());
     }
     if (item.example && !current.tracks) { current.tracks = demoTracks(item); }
     if (!current.tracks && !current.waiting && !current.error) {
@@ -945,7 +950,14 @@
   function showAccount() {
     var current = view;
     var state = current.websiteForm ? 'guest' : api.account();
+    var site = api.site ? api.site() : '';
+    var siteText = site ? site.charAt(0).toUpperCase() + site.slice(1) : '';
     title(state === 'guest' ? 'Вход в Filmix' : 'Личный кабинет');
+    if (api.supportsSite) {
+      var siteRow = el('div', 'row', null, screen);
+      el('span', 'caption', site ? 'Сайт · ' + site : 'Сайт Filmix пока недоступен', siteRow);
+      button(siteRow, 'site-settings', 'Адрес сайта', function () { enter({ name: 'sites' }); }).disabled = !!current.waiting;
+    }
     if (state !== 'guest' && current.notice) { notice(screen, current.notice, !!current.failed); }
     if (restoreError && !current.notice) {
       notice(screen, state === 'guest' ? 'Срок сохранённого сеанса истёк. Войдите в Filmix снова.' :
@@ -956,14 +968,14 @@
         var profile = api.profile();
         el('p', 'caption', 'Вы вошли. ' + profile.name + ' · ' + profile.subscription, screen);
         if (profile.website) {
-          notice(screen, 'Вход на Filmix.gg подтверждён. VFM запрашивает доступное качество у сайта.');
+          notice(screen, 'Вход на ' + siteText + ' подтверждён. VFM запрашивает доступное качество у сайта.');
           button(screen, 'check-session', 'Проверить сеанс', function () { restoreSession(true); });
         } else { notice(screen, 'Управление подпиской в VFM недоступно. Используйте сайт Filmix.'); }
         if (!api.remembered()) { notice(screen, 'Сеанс действует до закрытия VFM. Сохранить его для следующего запуска не удалось.'); }
       } else if (state === 'restoring') { notice(screen, 'Проверяем сохранённый сеанс Filmix…'); }
       else { button(screen, 'recover-session', 'Восстановить сеанс', restoreSession, 'button primary'); }
       if (api.supportsSite && (!api.profile().website || state === 'saved') && state !== 'restoring') {
-        button(screen, 'link-website', api.profile().website ? 'Войти заново' : 'Войти через Filmix.gg', function () {
+        button(screen, 'link-website', api.profile().website ? 'Войти заново' : 'Войти через сайт Filmix', function () {
           current.websiteForm = true; current.mobileLogin = false; current.notice = ''; current.failed = false;
           render('login');
         });
@@ -990,7 +1002,8 @@
     var login = field('login', 'Логин Filmix', 'text');
     var password = field('password', 'Пароль', 'password');
     if (api.supportsSite) {
-      notice(form, current.mobileLogin ? 'Вход через ТВ API Filmix.' : 'Вход через сайт Filmix.gg.');
+      notice(form, current.mobileLogin ? 'Вход через ТВ API Filmix.' : siteText ? 'Вход через сайт ' + siteText + '.' :
+        'Проверяем адрес для входа. При необходимости выберите его вручную.');
     }
     var actions = el('div', 'row account-actions', null, form);
     var toggle = button(actions, 'show-password', 'Показать пароль', function () {
@@ -1001,9 +1014,9 @@
     });
     toggle.disabled = !!current.waiting;
     var submitButton = button(actions, 'sign-in', current.waiting ? 'Вход…' : 'Войти', submit, 'button primary');
-    submitButton.disabled = !!current.waiting;
+    submitButton.disabled = !!current.waiting || (api.supportsSite && !current.mobileLogin && !site);
     if (api.supportsSite) {
-      button(actions, 'switch-login', current.websiteForm ? 'К личному кабинету' : current.mobileLogin ? 'Вход через Filmix.gg' : 'Вход через ТВ API', function () {
+      button(actions, 'switch-login', current.websiteForm ? 'К личному кабинету' : current.mobileLogin ? 'Вход через сайт Filmix' : 'Вход через ТВ API', function () {
         if (current.websiteForm) {
           current.websiteForm = false; current.notice = ''; current.failed = false;
           render('link-website'); return;
@@ -1042,7 +1055,7 @@
       }
       password.value = '';
       current.waiting = true; current.notice = ''; render();
-      api.signIn(name, phrase, finish, current.mobileLogin);
+      api.signIn(name, phrase, finish, current.mobileLogin, site);
     }
     function finish(error) {
       current.waiting = false; current.failed = !!error;
@@ -1050,6 +1063,110 @@
       if (!error) { current.websiteForm = false; restoreError = null; refreshDetailCache(); }
       if (view === current) { render(error ? 'login' : 'sign-out'); }
       else { refreshAccountChrome(); }
+    }
+  }
+
+  function websiteChanged(previous, site) {
+    if (previous) {
+      catalogFacets = null;
+      restoreError = null;
+      refreshDetailCache();
+      stack.concat([{ view: view }]).forEach(function (entry) {
+        var page = entry.view;
+        if (page.name !== 'catalog' && page.name !== 'search') { return; }
+        page.request = (page.request || 0) + 1;
+        page.result = null; page.loading = false; page.error = null; page.page = 1;
+        page.genres = []; page.featuredShelf = null; page.filterCursor = null;
+      });
+    }
+    window.setTimeout(function () {
+      if (api.site() !== site) { return; }
+      if (((view.name === 'account' || view.name === 'sites') && !view.waiting) ||
+          (previous && (view.name === 'catalog' || view.name === 'search'))) {
+        render(focusKey());
+      } else { refreshAccountChrome(); }
+    }, 0);
+  }
+
+  function showSites() {
+    var current = view;
+    var settings = api.settings();
+    var active = api.site();
+    var builtIn = window.VFMHosts.builtIn;
+    var all = builtIn.concat(settings.custom);
+    var choices = all.map(function (host) { return [host, host]; });
+    var modes = [['auto', 'Авто']].concat(choices);
+    if (settings.mode === 'manual' && all.indexOf(settings.manual) < 0) {
+      modes.push([settings.manual, settings.manual + ' · свой адрес']);
+    }
+    title('Адрес Filmix', active ? 'Сейчас используется ' + active : 'Сайт пока недоступен.');
+    var settingsRow = el('div', 'chips', null, screen);
+    var mode = selectField(settingsRow, 'site-mode', 'Подключение', modes, settings.mode === 'auto' ? 'auto' : settings.manual);
+    var priority = selectField(settingsRow, 'site-priority', 'Первый адрес в «Авто»', [['', 'Стандартный порядок']].concat(choices), settings.priority);
+    var order = settings.priority ? [settings.priority].concat(builtIn.filter(function (host) { return host !== settings.priority; })) : builtIn;
+    el('p', 'meta', 'Порядок «Авто» · ' + order.join(' → '), screen);
+    mode.disabled = priority.disabled = !!current.waiting;
+    mode.addEventListener('change', function () {
+      update({ action: 'select', mode: mode.value === 'auto' ? 'auto' : 'manual', host: mode.value }, 'site-mode');
+    });
+    priority.addEventListener('change', function () {
+      update({ action: 'priority', host: priority.value }, 'site-priority');
+    });
+    var options = el('div', 'row', null, screen);
+    button(options, 'site-retry', 'Проверить адрес', function () {
+      update({ action: 'select', mode: settings.mode, host: settings.manual }, 'site-retry');
+    }).disabled = !!current.waiting;
+    button(options, 'site-back', 'К аккаунту', back);
+    if (settings.custom.length) {
+      var saved = el('div', 'row', null, screen);
+      settings.custom.forEach(function (host, index) {
+        button(saved, 'site-remove-' + index, 'Удалить ' + host, function () {
+          update({ action: 'remove', host: host }, 'site-mode');
+        }).disabled = !!current.waiting;
+      });
+    }
+    var form = el('form', 'card-form', null, screen);
+    var label = el('label', '', 'Свой HTTPS-адрес', form);
+    label.htmlFor = 'site-address';
+    var input = el('input', 'field', null, form);
+    input.id = 'site-address'; input.type = 'text'; input.maxLength = 270;
+    input.placeholder = 'Домен сайта'; input.value = current.draft || '';
+    input.setAttribute('data-key', 'site-address'); input.setAttribute('autocomplete', 'off');
+    input.disabled = !!current.waiting;
+    input.addEventListener('input', function () { current.draft = input.value; });
+    var buttons = el('div', 'row', null, form);
+    var use = button(buttons, 'site-use', 'Использовать', function () { submit('use'); });
+    var add = button(buttons, 'site-add', 'Добавить в список', function () { submit('add'); }, 'button primary');
+    use.disabled = add.disabled = !!current.waiting;
+    form.addEventListener('submit', function (event) { event.preventDefault(); submit('use'); });
+    input.addEventListener('keydown', function (event) {
+      if ((event.keyCode || event.which) === 13) { event.preventDefault(); event.stopPropagation(); focusAndReveal(use); }
+    });
+    if (current.waiting) { notice(screen, 'Проверяем доступность сайта…'); }
+    else if (current.notice) { notice(screen, current.notice, current.failed); }
+    function submit(action) {
+      var host = window.VFMHosts.normalize(input.value);
+      if (!host) {
+        current.draft = input.value; current.notice = message({ code: 'site_address' }); current.failed = true;
+        render('site-address'); return;
+      }
+      current.draft = input.value;
+      update({ action: action, host: host }, 'site-mode');
+    }
+    function update(data, key) {
+      if (current.waiting) { return; }
+      current.draft = input.value;
+      current.waiting = true; current.notice = ''; render();
+      api.changeSite(data, function (error) {
+        current.waiting = false; current.failed = !!error;
+        current.notice = error ? (error.code === 'storage' ? 'Не удалось сохранить адреса Filmix.' : message(error)) : 'Настройки сохранены.';
+        if (!error && (data.action === 'use' || data.action === 'add')) { current.draft = ''; }
+        if (view === current) { render(key); }
+      });
+    }
+    if (!current.loaded) {
+      current.loaded = true;
+      api.readSites(function () { if (view === current && !current.waiting) { render(focusKey()); } });
     }
   }
 
@@ -1291,8 +1408,8 @@
     if (key === 461 || key === 27 || (key === 8 && !input)) {
       event.preventDefault();
       if (timeline && activePlayer.cancelSeek()) { return; }
-      if (select && key === 461) { node.blur(); ensureFocus(view.filtersOpen ? 'filters' : 'cat-all'); return; }
-      if (input && key === 461) { node.blur(); ensureFocus(view.name === 'account' ? 'sign-in' : 'search-submit'); }
+      if (select && key === 461) { node.blur(); ensureFocus(view.name === 'sites' ? 'site-back' : view.filtersOpen ? 'filters' : 'cat-all'); return; }
+      if (input && key === 461) { node.blur(); ensureFocus(view.name === 'sites' ? 'site-use' : view.name === 'account' ? 'sign-in' : 'search-submit'); }
       else { back(); }
       return;
     }

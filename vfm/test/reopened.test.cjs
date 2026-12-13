@@ -134,7 +134,7 @@ test('continuous scroll, cancellation, delayed paint, rebuild and cold cache', t
   const tile = id => ({voteId: id, voteUrl: 'https://filmix.gg/film/' + id + '.html',
     getBoundingClientRect: bounds, querySelector() { return this.badge; }});
   let tiles = [tile(1), tile(2)];
-  const ctx = {window: {setTimeout, clearTimeout}, loadMetadata: create(),
+  const ctx = {window: {setTimeout, clearTimeout}, loadMetadata: create(), api: {},
     shell: {getBoundingClientRect: bounds, addEventListener: (_, fn) => { scroll = fn; }},
     screen: {querySelectorAll: () => tiles},
     el(tag, cls, value, parent) {

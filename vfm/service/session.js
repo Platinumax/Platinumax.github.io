@@ -5,7 +5,8 @@ var player = require('./player');
 var catalog = require('./catalog');
 var readProfile = require('./account');
 
-function create(send, store) {
+function create(send, store, site) {
+  site = site || 'filmix.gg';
   var jar = transport.cookieJar(store.read());
   var remembered = transport.authenticated(jar);
   var active = false;
@@ -31,7 +32,7 @@ function create(send, store) {
       if (status === 401 || status === 403 || !transport.authenticated(cookies)) { done('signin', status); return; }
       if (status !== 200) { done('http', status); return; }
       if (readProfile.isGuest(body)) { done('signin', status); return; }
-      var profile = readProfile(body);
+      var profile = readProfile(body, site);
       done(profile ? '' : 'response', status, profile);
     });
   }
@@ -87,7 +88,7 @@ function create(send, store) {
     videos: function (data, respond) {
       if (busy) { respond(report(false, 'busy')); return; }
       if (!transport.authenticated(jar)) { respond(report(false, 'signin')); return; }
-      var route = player.routeFor(data);
+      var route = player.routeFor(data, site);
       if (!route) { respond(report(false, 'playlist')); return; }
       busy = true;
       function done(code, status, tracks, phase) {
@@ -100,7 +101,8 @@ function create(send, store) {
       function loadPage(path, remaining) {
         send(jar, path, null, function (error, status, body, redirect) {
           if (!error && status >= 300 && status < 400 && remaining && typeof redirect === 'string') {
-            var next = player.routeFor({ id: data.id, page: /^\/[^/]/.test(redirect) ? 'https://filmix.gg' + redirect : redirect });
+            var address = /^\/[^/]/.test(redirect) ? 'https://' + site + redirect : redirect;
+            var next = address.indexOf('https://' + site + '/') === 0 && player.routeFor({ id: data.id, page: address }, site);
             if (next && next !== path) { loadPage(next, remaining - 1); return; }
           }
           if (error || status !== 200) { done(error ? 'network' : 'http', status, null, 'card'); return; }
@@ -118,7 +120,7 @@ function create(send, store) {
           try { data = JSON.parse(playerBody); }
           catch (ignore) { done('response', playerStatus, null, 'player'); return; }
           var result = player.movieTracks(data, cap);
-          var manifests = result.code === 'playlist' ? player.seriesManifests(data) : [];
+          var manifests = result.code === 'playlist' ? player.seriesManifests(data, site) : [];
           if (manifests.length) { loadEpisodes(manifests, path, cap); }
           else { done(result.code, playerStatus, result.tracks, 'player'); }
         }, path);

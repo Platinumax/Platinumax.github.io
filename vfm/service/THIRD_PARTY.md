@@ -24,3 +24,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+# HTTPS
+
+The bundled public ISRG Root X1 certificate comes from https://letsencrypt.org/certs/isrgrootx1.pem. Its SHA-256 fingerprint is `96:BC:EC:06:26:49:76:F3:74:60:77:9A:CF:28:C5:A7:CF:E8:A3:C0:AA:E1:1A:8F:FC:EE:05:C0:BD:DF:08:C6`. The webOS service uses it for filmix.moe and filmix.lat, which present Let's Encrypt chains. Certificate and hostname verification remain enabled.

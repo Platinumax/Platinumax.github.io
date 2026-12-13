@@ -1,7 +1,7 @@
 (function (window) {
   'use strict';
 
-  function attach(mobile, log, storage, onProfile) {
+  function attach(mobile, log, storage, onProfile, onSiteChange) {
     if (typeof window.PalmServiceBridge !== 'function') { return mobile; }
     var siteState = 'guest';
     var siteRemembered = false;
@@ -11,6 +11,10 @@
     var siteProfile = null;
     var profileVersion = 0;
     var rememberedTrace = [];
+    var site = '';
+    var revision = 0;
+    var settings = { mode: 'auto', manual: '', priority: '', custom: [] };
+    var pendingSettings = false;
     var plans = { free: 'Free', pro: 'PRO', pro_plus: 'PRO+', loyal: 'LOYAL' };
 
     function keepTrace(entries) {
@@ -37,29 +41,45 @@
 
     function call(method, data, done) {
       var bridge;
-      var timer = window.setTimeout(function () { finish({ code: 'service' }); }, 36000);
+      var timer = window.setTimeout(function () { finish({ code: 'service' }); },
+        /^(status|catalog|facets|siteSettings)$/.test(method) ? 65000 : 36000);
       var finished = false;
       function finish(error, result) {
         if (finished) { return; }
         finished = true;
         window.clearTimeout(timer);
         if (bridge) { bridge.onservicecallback = null; }
+        if (result && result.siteVersion && result.siteVersion < revision) { done({ code: 'site_changed' }); return; }
         if (result) { keepTrace(result.recentTrace); }
+        var previous = site;
+        if (result && result.siteVersion) { revision = result.siteVersion; }
+        if (result && result.settings) { settings = result.settings; }
+        if (result && typeof result.site === 'string') { site = result.site; }
+        else if (!site && !error && method === 'status') { site = 'filmix.gg'; }
+        if (previous !== site) {
+          siteState = 'guest'; siteRemembered = false; siteProfile = null; profileVersion += 1; siteDiagnostic = '';
+        }
         if (result && typeof result.active === 'boolean' && method !== 'profile') {
           siteRemembered = result.remembered === true;
           siteState = result.active === true ? 'active' : siteRemembered ? 'saved' : 'guest';
         }
         if (method === 'status' || method === 'signIn' && !error || method === 'logout' && !error) { profileAfter(method, error); }
         var status = result && result.status;
-        siteDiagnostic = method === 'signIn' ? 'Filmix.gg · ' + (status ? 'HTTP ' + status + ' · ' : '') +
+        var label = site ? site.charAt(0).toUpperCase() + site.slice(1) : 'Filmix';
+        siteDiagnostic = method === 'signIn' ? label + ' · ' + (status ? 'HTTP ' + status + ' · ' : '') +
           (error ? 'вход не выполнен' : 'сеанс проверен') : siteDiagnostic;
         if (method === 'catalog') {
-          log('Каталог Filmix.gg', error ? 'Код: ' + error.code + (status ? ' · HTTP ' + status : '') : 'Карточки получены от сайта');
+          log('Каталог ' + label, error ? 'Код: ' + error.code + (status ? ' · HTTP ' + status : '') : 'Карточки получены от сайта');
         } else if (method === 'videos') {
           var phase = result && result.phase === 'card' ? ' · карточка' : result && result.phase === 'player' ? ' · плеер' : '';
-          log('Источники Filmix.gg', error ? 'Код: ' + error.code + (status ? ' · HTTP ' + status : '') + phase : 'Получены от сайта');
-        } else if (method !== 'profile' && method !== 'trace' && method !== 'facets' && (method !== 'status' || error || siteRemembered)) {
-          log('Сеанс Filmix.gg', error ? 'Код: ' + error.code : method === 'logout' ? 'Завершён на телевизоре' : 'Подтверждён сервером');
+          log('Источники ' + label, error ? 'Код: ' + error.code + (status ? ' · HTTP ' + status : '') + phase : 'Получены от сайта');
+        } else if (method !== 'profile' && method !== 'trace' && method !== 'facets' && method !== 'siteSettings' &&
+            (method !== 'status' || error || siteRemembered)) {
+          log('Сеанс ' + label, error ? 'Код: ' + error.code : method === 'logout' ? 'Завершён на телевизоре' : 'Подтверждён сервером');
+        }
+        if (previous !== site && onSiteChange) { onSiteChange(previous, site); }
+        if (previous && previous !== site && site && method !== 'status' && method !== 'siteSettings') {
+          window.setTimeout(function () { checkStatus(function () {}); }, 0);
         }
         done(error, result);
       }
@@ -69,7 +89,7 @@
           var result;
           try { result = JSON.parse(raw); } catch (ignore) { finish({ code: 'service' }); return; }
           if (!result || result.returnValue !== true) { finish({ code: 'service' }); return; }
-          var code = /^(busy|catalog_options|credentials|http|locked|network|playlist|response|search_short|signin|storage|timeout)$/.test(result.code) ? result.code : 'response';
+          var code = /^(busy|catalog_options|credentials|http|locked|network|playlist|response|search_short|signin|site_address|site_changed|site_format|site_limit|storage|timeout)$/.test(result.code) ? result.code : 'response';
           finish(result.ok === true ? null : { code: code, status: result.status || 0 }, result);
         };
         bridge.call('luna://io.github.platinumax.vfm.session/' + method, JSON.stringify(data));
@@ -88,6 +108,18 @@
 
     return {
       supportsSite: true,
+      site: function () { return site; },
+      settings: function () { return settings; },
+      readSites: function (done) { call('siteSettings', {}, done); },
+      changeSite: function (data, done) {
+        if (pendingSettings) { done({ code: 'busy' }); return; }
+        pendingSettings = true;
+        call('siteSettings', data, function (error) {
+          pendingSettings = false;
+          if (!error && site) { call('status', {}, function () {}); }
+          done(error);
+        });
+      },
       diagnostic: function () { return siteDiagnostic || mobile.diagnostic(); },
       traces: function (done) {
         call('trace', {}, function (error, result) {
@@ -119,19 +151,24 @@
         checked = true;
         checkStatus(done);
       },
-      signIn: function (login, password, done, useMobile) {
+      signIn: function (login, password, done, useMobile, confirmedSite) {
         siteDiagnostic = '';
         if (useMobile) { mobile.signIn(login, password, done); return; }
-        function start() { call('signIn', { login: login, password: password }, done); }
+        function start() {
+          if (!site || confirmedSite !== site || pendingSettings) { done({ code: 'site_changed' }); return; }
+          call('signIn', { login: login, password: password, site: confirmedSite }, done);
+        }
         if (statusListeners) { statusListeners.push(start); }
         else { start(); }
       },
       logout: function (done) {
-        if (siteState !== 'guest') { call('logout', {}, done); return; }
+        if (siteState !== 'guest') { call('logout', { site: site }, done); return; }
         mobile.logout();
         done(null);
       },
-      catalog: window.VFMSiteCatalog.create(call, mobile.catalog, storage),
+      catalog: window.VFMSiteCatalog.create(call, mobile.catalog, storage, function () {
+        return site || (settings.mode === 'manual' ? settings.manual : '');
+      }),
       facets: function (done) { call('facets', {}, done); },
       videos: function (id, done, card) {
         if (siteState !== 'active' || !card || !card.page) { mobile.videos(id, done); return; }

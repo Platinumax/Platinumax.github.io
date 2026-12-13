@@ -4,8 +4,8 @@ var fs = require('fs');
 var path = require('path');
 var crypto = require('crypto');
 
-function create(directory) {
-  var location = path.join(directory, 'filmix-session.json');
+function create(directory, filename) {
+  var location = path.join(directory, filename || 'filmix-session.json');
 
   function privatePath(filename, isDirectory) {
     var stat = fs.lstatSync(filename);

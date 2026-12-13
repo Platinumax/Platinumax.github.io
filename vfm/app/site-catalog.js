@@ -2,32 +2,35 @@
   'use strict';
 
   var sections = core.categories.filter(function (entry) { return !!entry.id; }).map(function (entry) { return entry.id; });
+  var hosts = window.VFMHosts;
   var filterPageSize = 16;
   var sourcePageLimit = 12;
 
-  function absolute(url) {
+  function absolute(url, site) {
     if (!url) { return ''; }
-    return /^\/[^/]/.test(url) ? 'https://filmix.gg' + url : url;
+    if (url.indexOf('//') === 0) { return 'https:' + url; }
+    return /^\/[^/]/.test(url) ? 'https://' + site + url : url;
   }
 
-  function parseFeatured(markup) {
+  function parseFeatured(markup, site) {
     if (!markup || typeof markup !== 'string') { return []; }
     var template = document.createElement('template');
     template.innerHTML = markup;
     var cards = [];
     var seen = Object.create(null);
     Array.prototype.forEach.call(template.content.querySelectorAll('li > a[href]'), function (link) {
-      var page = absolute(link.getAttribute('href'));
-      var id = /^https:\/\/filmix\.gg\/(?:film|seria|mults|multser)\/(?:[a-z0-9_-]+\/)*(\d{1,10})-[a-z0-9_-]+\.html$/i.exec(page);
+      var page = absolute(link.getAttribute('href'), site);
+      var id = /\/(\d{1,10})-[a-z0-9_-]+\.html$/i.exec(hosts.cardPath(page, site, true));
       if (!id || seen[id[1]]) { return; }
       var image = link.querySelector('img.film-poster');
       var label = link.querySelector('.film-name');
       var fullTitle = image && image.getAttribute('title');
       var alt = image && image.getAttribute('alt') || '';
       var year = /,\s*(\d{4})\s*$/.exec(alt);
-      var cover = image && absolute(image.getAttribute('src')) || '';
+      var cover = image && absolute(image.getAttribute('src'), site) || '';
+      var coverHost = /^https:\/\/(?:thumbs\.)?([a-z0-9.-]+)\//i.exec(cover);
       var item = core.card({ id: id[1], url: page, title: fullTitle || alt.replace(/,\s*\d{4}\s*$/, '') || label && label.textContent,
-        year: year && year[1], poster: /^https:\/\/(?:thumbs\.)?filmix\.gg\//i.test(cover) ? cover : '' });
+        year: year && year[1], poster: coverHost && (coverHost[1] === site || hosts.builtIn.indexOf(coverHost[1]) >= 0) ? cover : '' }, site);
       if (item && item.page) { seen[id[1]] = true; cards.push(item); }
     });
     return cards;
@@ -45,6 +48,7 @@
   }
 
   function parse(batch, page) {
+    var site = hosts.normalize(batch.site) || 'filmix.gg';
     var template = document.createElement('template');
     template.innerHTML = batch.cards + batch.navigation;
     var fragment = template.content;
@@ -59,11 +63,11 @@
       var poster = article.querySelector('img.poster');
       var item = core.card({
         id: article.getAttribute('data-id'), title: field('h2.name'),
-        url: link && absolute(link.getAttribute('href')),
-        poster: poster && absolute(poster.getAttribute('data-src') || poster.getAttribute('src')),
+        url: link && absolute(link.getAttribute('href'), site),
+        poster: poster && absolute(poster.getAttribute('data-src') || poster.getAttribute('src'), site),
         year: (field('.item.year').match(/\b\d{4}\b/) || [])[0],
         description: field('p[itemprop="description"]')
-      });
+      }, site);
       if (!item || !item.page || seen[item.id]) { return; }
       seen[item.id] = true;
       var signed = field('.like .count').replace('−', '-');
@@ -77,12 +81,12 @@
       var resolution = /\b(2160|1080|720|480)(?:[pр]|\b)/i.exec(quality);
       item.releaseQuality = /(?:^|\W)4[kк](?![a-zа-я0-9])|\bUHD\b/i.test(quality) ? 2160 : resolution ? Number(resolution[1]) : 0;
       Array.prototype.forEach.call(article.querySelectorAll('.item.category a[href]'), function (genre) {
-        var uri = absolute(genre.getAttribute('href'));
-        var slug = /^https:\/\/filmix\.gg\/(?:film|seria|mults|multser)\/([a-z0-9-]{2,44})\/?$/i.exec(uri);
+        var uri = absolute(genre.getAttribute('href'), site);
+        var slug = /^https:\/\/([a-z0-9.-]+)\/(?:film|seria|mults|multser)\/([a-z0-9-]{2,44})\/?$/i.exec(uri);
         var title = genre.textContent.replace(/\s+/g, ' ').trim().slice(0, 44);
         if (title && item.genres.indexOf(title) === -1) { item.genres.push(title); }
-        if (slug && title && item.genreOptions.length < 12) {
-          item.genreOptions.push({ id: 'web-' + slug[1].toLowerCase(), label: title, section: item.section });
+        if (slug && (slug[1] === site || hosts.builtIn.indexOf(slug[1]) >= 0) && title && item.genreOptions.length < 12) {
+          item.genreOptions.push({ id: 'web-' + slug[2].toLowerCase(), label: title, section: item.section });
         }
       });
       items.push(item);
@@ -94,10 +98,10 @@
         (anchor.getAttribute('rel') || '').toLowerCase() === 'next';
     });
     if (!items.length && !batch.empty) { return null; }
-    return { items: items, next: next || batch.next === true, featured: parseFeatured(batch.featured) };
+    return { items: items, next: next || batch.next === true, featured: parseFeatured(batch.featured, site), site: site };
   }
 
-  function create(call, mobile, storage) {
+  function create(call, mobile, storage, activeSite) {
     function website(data, done) {
       call('catalog', data, function (error, batch) {
         if (error) { done(error); return; }
@@ -197,10 +201,14 @@
         filtered(data, page > 1 ? filters.filterCursor : null, done, filters.catalogActive);
         return;
       }
-      var key = page === 1 && !query && !data.genre && !restricted ? 'catalog-' + (data.category || 'all') : '';
+      var cacheable = page === 1 && !query && !data.genre && !restricted;
+      function cacheKey(site) {
+        return cacheable ? 'catalog-' + (data.category || 'all') + (site && site !== 'filmix.gg' ? '@' + site : '') : '';
+      }
       function fallback(siteError) {
         mobile(query, page, function (error, result) {
           if (!error) { done(null, result); return; }
+          var key = cacheKey(activeSite());
           var saved = key && storage.get(key, null);
           if (saved && Array.isArray(saved.items) && saved.items.length) {
             done(null, { items: saved.items, next: false, cached: true, featured: saved.featured }); return;
@@ -211,6 +219,7 @@
       website(data, function (error, result) {
         if (error && (filters.siteOnly || error.code === 'search_short')) { done(error); return; }
         if (error) { fallback(error); return; }
+        var key = cacheKey(result.site);
         if (key && result.items.length) {
           var previous = storage.get(key, null);
           if (result.featured.length || !previous || !Array.isArray(previous.featured) || !previous.featured.length) {

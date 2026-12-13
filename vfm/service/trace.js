@@ -9,7 +9,7 @@
 
   function safeAddress(host, route) {
     var path = route.split('?')[0];
-    var allowed = host === 'filmix.gg' ?
+    var allowed = host !== 'api.filmix.tv' ?
       /^\/$|^\/(film|seria|mults|multser)(?:\/[a-z0-9_-]+)*(?:\/|\.html)?$|^\/engine\/ajax\/(user_auth|sphinx_search)\.php$|^\/api\/(notifications\/get|movies\/player-data|v2\/category-filters)$/i :
       /^\/api-fx\/(request-token|auth|refresh|list|user\/logout|post\/\d+\/video-links)$/;
     var query = route.slice(path.length);
@@ -67,12 +67,12 @@
   function create(host) {
     var entries = [];
     return {
-      add: function (method, route, started, fields, error, status, body) {
+      add: function (method, route, started, fields, error, status, body, site) {
         var code = error && (error.code || error.message) || '';
         if (!/^(timeout|network|http|signin|body_limit|E[A-Z0-9_]{2,45}|CERT_[A-Z0-9_]{2,45}|UNABLE_TO_[A-Z0-9_]{2,45}|DEPTH_ZERO_SELF_SIGNED_CERT)$/.test(code)) {
           code = error ? 'network' : '';
         }
-        entries.unshift({ at: Date.now(), ms: Math.max(0, Date.now() - started), method: method, url: safeAddress(host, route),
+        entries.unshift({ at: Date.now(), ms: Math.max(0, Date.now() - started), method: method, url: safeAddress(site || host, route),
           status: Number(status) || 0, error: code, request: requestBody(fields), response: responseBody(route, status, body) });
         if (entries.length > 18) { entries.length = 18; }
       },

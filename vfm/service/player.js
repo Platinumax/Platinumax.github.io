@@ -1,5 +1,7 @@
 'use strict';
 
+var hosts = require('./hosts');
+
 // PlayerJS #2 format compatibility. See THIRD_PARTY.md for the go-filmix reference.
 var separators = [
   'MTluMWlLQnI4OXVic2tTNXpU', 'Mm93S0RVb0d6c3VMTkV5aE54',
@@ -45,12 +47,11 @@ function maxQuality(page) {
   return known[1] === '1' ? 1080 : 720;
 }
 
-function routeFor(card) {
+function routeFor(card, site) {
   var id = card.id;
   if (typeof id !== 'number' || id <= 0 || id > 2147483647 || id !== Math.floor(id)) { return ''; }
-  var route = /^https:\/\/filmix\.gg(\/(?:film|seria|mults|multser)\/[a-z0-9_/-]+\.html)$/i.exec(card.page);
-  if (!route || !(new RegExp('/' + id + '-')).test(route[1])) { return ''; }
-  return route[1];
+  var route = hosts.cardPath(card.page, site || 'filmix.gg', true);
+  return route && (new RegExp('/' + id + '-')).test(route) ? route : '';
 }
 
 function mediaOptions(value, cap) {
@@ -87,15 +88,17 @@ function movieTracks(player, cap) {
   return tracks.length ? { tracks: tracks } : { code: 'playlist' };
 }
 
-function seriesManifests(player) {
+function seriesManifests(player, site) {
   var translations = player && player.message && player.message.translations;
   if (!translations || translations.lv || translations.pl !== 'yes' || !translations.video ||
       typeof translations.video !== 'object' || Array.isArray(translations.video)) { return []; }
   var manifests = [];
   Object.keys(translations.video).slice(0, 16).forEach(function (voice) {
     var value = unwrap(translations.video[voice]);
-    var route = /^https:\/\/filmix\.gg(\/[^?#\s\\]+\.txt(?:\?[^#\s\\]*)?)$/i.exec(value);
-    if (route) { manifests.push({ route: route[1], voice: voice.replace(/<[^>]*>/g, ' ').trim().slice(0, 80) }); }
+    var route = /^https:\/\/([a-z0-9.-]+)(\/(?!\/)[^?#\s\\]+\.txt(?:\?[^#\s\\]*)?)$/i.exec(value);
+    if (route && (route[1].toLowerCase() === site || hosts.builtIn.indexOf(route[1].toLowerCase()) >= 0)) {
+      manifests.push({ route: route[2], voice: voice.replace(/<[^>]*>/g, ' ').trim().slice(0, 80) });
+    }
   });
   return manifests;
 }

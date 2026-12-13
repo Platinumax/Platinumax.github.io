@@ -1,9 +1,13 @@
 'use strict';
 
 var https = require('https');
+var dns = require('dns');
+var fs = require('fs');
+var path = require('path');
 var querystring = require('querystring');
 var zlib = require('zlib');
-var origin = 'https://filmix.gg';
+var hosts = require('./hosts');
+var mirrorRoot = fs.readFileSync(path.join(__dirname, 'isrg-root-x1.pem'));
 var cookieNames = ['FILMIXNET', 'minotaurs', 'x-a-key', 'alora', 'ishimura', 'dle_user_id', 'dle_password', 'dle_hash', 'remember_me'];
 var cp1251 = 'ЂЃ‚ѓ„…†‡€‰Љ‹ЊЌЋЏђ‘’“”•–—\u0098™љ›њќћџ' +
   '\u00a0ЎўЈ¤Ґ¦§Ё©Є«¬\u00ad®Ї°±Ііґµ¶·ё№є»јЅѕї' +
@@ -32,7 +36,8 @@ function cookieJar(input) {
   return jar;
 }
 
-function updateCookies(jar, headers) {
+function updateCookies(jar, headers, hostname) {
+  hostname = hostname || hosts.builtIn[0];
   (headers || []).forEach(function (line) {
     var first = line.split(';', 1)[0];
     var equals = first.indexOf('=');
@@ -41,7 +46,7 @@ function updateCookies(jar, headers) {
     var path = /;\s*path=([^;]+)/i.exec(line);
     if (path && path[1].trim() !== '/') { return; }
     var domain = /;\s*domain=([^;]+)/i.exec(line);
-    if (domain && !/^\.?filmix\.gg$/i.test(domain[1].trim())) { return; }
+    if (domain && domain[1].trim().toLowerCase().replace(/^\./, '') !== hostname) { return; }
     var maxAge = /;\s*max-age=(-?\d+)(?:;|$)/i.exec(line);
     var expires = /;\s*expires=([^;]+)/i.exec(line);
     var entry = {
@@ -57,7 +62,20 @@ function authenticated(jar) {
   return !!(validCookie(jar.dle_user_id) && validCookie(jar.dle_password) && validCookie(jar.dle_hash));
 }
 
-function request(jar, route, fields, done, page, mode) {
+function publicIPv4(address) {
+  if (!/^(?:\d{1,3}\.){3}\d{1,3}$/.test(address || '')) { return false; }
+  var octets = address.split('.').map(Number);
+  var a = octets[0], b = octets[1], c = octets[2];
+  return octets.every(function (part) { return part <= 255; }) && a > 0 && a < 224 && a !== 10 && a !== 127 &&
+    !(a === 100 && b >= 64 && b <= 127) && !(a === 169 && b === 254) && !(a === 172 && b >= 16 && b <= 31) &&
+    !(a === 192 && (b === 168 || (b === 0 && (c === 0 || c === 2)) || (b === 88 && c === 99))) &&
+    !(a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) && !(a === 203 && b === 0 && c === 113);
+}
+
+function request(jar, route, fields, done, page, mode, hostname) {
+  hostname = hostname || hosts.builtIn[0];
+  if (hosts.normalize(hostname) !== hostname || !/^\/(?!\/)[^\r\n\\#]*$/.test(route)) { done(new Error('network')); return; }
+  var origin = 'https://' + hostname;
   var body = fields ? querystring.stringify(fields) : null;
   var headers = {
     Accept: 'application/json, text/html, */*',
@@ -68,7 +86,7 @@ function request(jar, route, fields, done, page, mode) {
     Referer: origin + (page || '/'),
     'Accept-Encoding': 'gzip, deflate'
   };
-  if (mode === 'document') {
+  if (mode === 'document' || mode === 'probe') {
     headers.Accept = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
     delete headers['X-Requested-With'];
     delete headers.Origin;
@@ -82,14 +100,16 @@ function request(jar, route, fields, done, page, mode) {
   }
   var complete = false;
   var timer;
+  var req;
+  var custom = hosts.builtIn.indexOf(hostname) < 0;
   function finish(error, status, content, location) {
     if (complete) { return; }
     complete = true;
     clearTimeout(timer);
     done(error, status, content, location);
   }
-  var req = https.request({ hostname: 'filmix.gg', path: route, method: body === null ? 'GET' : 'POST', headers: headers }, function (res) {
-    updateCookies(jar, res.headers['set-cookie']);
+  function receive(res) {
+    updateCookies(jar, res.headers['set-cookie'], hostname);
     var input = res;
     if (res.headers['content-encoding'] === 'gzip') { input = res.pipe(zlib.createGunzip()); }
     if (res.headers['content-encoding'] === 'deflate') { input = res.pipe(zlib.createInflate()); }
@@ -103,11 +123,26 @@ function request(jar, route, fields, done, page, mode) {
       chunks.push(chunk);
     });
     input.on('end', function () { finish(null, res.statusCode, decode(Buffer.concat(chunks), res.headers['content-type']), res.headers.location); });
-  });
-  req.on('error', function (error) { finish(error); });
-  timer = setTimeout(function () { finish(new Error('timeout')); req.abort(); }, 11000);
-  if (body === null) { req.end(); }
-  else { req.end(body); }
+  }
+  timer = setTimeout(function () { finish(new Error('timeout')); if (req) { req.abort(); } }, mode === 'probe' ? 5000 : 11000);
+  function connect(error, address) {
+    if (complete) { return; }
+    if (error || (custom && !publicIPv4(address))) { finish(error || new Error('network')); return; }
+    var options = { hostname: address, path: route, method: body === null ? 'GET' : 'POST', headers: headers,
+      rejectUnauthorized: true };
+    if (hostname === 'filmix.moe' || hostname === 'filmix.lat') { options.ca = mirrorRoot; }
+    if (custom) {
+      options.agent = false;
+      options.servername = hostname;
+      headers.Host = hostname;
+    }
+    req = https.request(options, receive);
+    req.on('error', function (failure) { finish(failure); });
+    req.end(body === null ? undefined : body);
+  }
+  if (!custom) { connect(null, hostname); }
+  else { dns.lookup(hostname, 4, connect); }
 }
 
-module.exports = { request: request, cookieJar: cookieJar, authenticated: authenticated, updateCookies: updateCookies, decode: decode };
+module.exports = { request: request, cookieJar: cookieJar, authenticated: authenticated, updateCookies: updateCookies, decode: decode,
+  publicIPv4: publicIPv4 };

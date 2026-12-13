@@ -1,9 +1,9 @@
 /* VFM data handling. ES5 is required by webOS TV 3.x. */
 (function (root, factory) {
   'use strict';
-  if (typeof module === 'object' && module.exports) { module.exports = factory(); }
-  else { root.VFMCore = factory(); }
-}(this, function () {
+  if (typeof module === 'object' && module.exports) { module.exports = factory(require('../service/hosts')); }
+  else { root.VFMCore = factory(root.VFMHosts); }
+}(this, function (hosts) {
   'use strict';
 
   var origin = 'https://api.filmix.tv';
@@ -46,17 +46,18 @@
     }).map(function (entry) { return { id: integer(entry.id), label: string(entry.name, 44) }; });
   }
 
-  function card(raw) {
+  function card(raw, site) {
     if (!raw || !integer(raw.id) || !string(raw.title, 140)) { return null; }
+    site = hosts.normalize(site) || 'filmix.gg';
     var page = safeUrl(raw.url);
     var type = /\/\/(?:[^/]+)\/(film|seria|mults|multser)\//.exec(page);
-    var canonical = /^https:\/\/(?:filmix\.fm|filmix\.gg)(\/(?:film|seria|mults|multser)\/[a-z0-9_/-]+\.html)(?:[?#].*)?$/i.exec(page);
+    var canonical = hosts.cardPath(page, site, true);
     var section = type ? { film: 's0', seria: 's7', mults: 's14', multser: 's93' }[type[1]] : '';
     return {
       id: integer(raw.id), title: string(raw.title, 140), original: string(raw.original_name, 140),
       year: integer(raw.year), section: section,
       series: section === 's7' || section === 's93' || integer(raw.last_episode) > 0,
-      poster: safeUrl(raw.poster), page: canonical ? 'https://filmix.gg' + canonical[1] : '',
+      poster: safeUrl(raw.poster), page: canonical ? 'https://' + site + canonical : '',
       description: string(raw.description, 2200), genres: genres(raw.genres), genreOptions: genreOptions(raw.genres)
     };
   }
