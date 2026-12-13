@@ -83,14 +83,24 @@ function extract(html) {
   };
 }
 
+function featured(html) {
+  var shelf = /<div\b[^>]*\bid=["']favorites["'][^>]*>[\s\S]{0,1400}?<ul\b[^>]*\bclass=["'][^"']*\boverview\b[^"']*["'][^>]*>([\s\S]*?)<\/ul\s*>/i.exec(html);
+  if (!shelf || shelf[1].length > 30000) { return ''; }
+  var cards = shelf[1].match(/<li\b[^>]*>[\s\S]*?<\/li\s*>/gi) || [];
+  return cards.slice(0, 32).join('');
+}
+
 function load(send, data, respond) {
   var request = selection(data);
   if (!request) { respond({ ok: false, code: 'catalog_options' }); return; }
   if (request.shortQuery) { respond({ ok: false, code: 'search_short' }); return; }
+  var home = request.route === '/' && !request.fields && !data.yearFrom && !data.yearTo && !data.sort &&
+    !data.qualityMin && !data.translation && typeof data.scoreAbove !== 'number';
   send(transport.cookieJar(), request.route, request.fields || null, function (error, status, html) {
     if (error) { respond({ ok: false, code: error.message === 'timeout' ? 'timeout' : 'network' }); return; }
     if (status !== 200) { respond({ ok: false, code: 'http', status: status }); return; }
     var batch = extract(html);
+    if (home) { batch.featured = featured(html); }
     if (request.search) {
       batch.empty = /\bres_count\s*=\s*0\b/.test(html);
       var buttons = /list_submit2\(\s*(\d+)/g;
@@ -108,7 +118,7 @@ function load(send, data, respond) {
     batch.ok = true;
     batch.status = status;
     respond(batch);
-  }, request.page);
+  }, request.page, home ? 'document' : undefined);
 }
 
 module.exports = { selection: selection, extract: extract, load: load, facets: facets };

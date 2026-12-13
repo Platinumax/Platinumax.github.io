@@ -49,3 +49,22 @@ test('Empty country sections use the Filmix filter markup and preserve network e
   assert.equal((await load(503, body)).status, 503);
   assert.equal((await load(200, '<title>Unexpected</title>')).ok, false);
 });
+
+test('Homepage document request returns the public Filmix shelf alongside the catalogue', async () => {
+  const films = '<article class="shortstory" data-id="12">Каталог</article>';
+  const card = '<li><a href="/film/triller/123-fixture.html"><img class="film-poster" title="Фильм" src="https://thumbs.filmix.gg/posters/1/thumbs/w160/test.jpg"></a></li>';
+  const shelf = '<div id="favorites" class="slider"><div class="viewport"><ul class="overview">' + card + '</ul></div></div>';
+  const other = '<div id="latest-news"><ul class="overview"><li>Новости</li></ul></div>';
+  const response = await new Promise(resolve => catalog.load((jar, route, fields, done, page, mode) => {
+    assert.equal(route, '/');
+    assert.equal(mode, 'document');
+    done(null, 200, shelf + other + films);
+  }, { page:1 }, resolve));
+  assert.equal(response.featured, card);
+  assert.equal(response.cards, films);
+  const category = await new Promise(resolve => catalog.load((jar, route, fields, done, page, mode) => {
+    assert.equal(mode, undefined);
+    done(null, 200, shelf + films);
+  }, { page:1, category:'s0' }, resolve));
+  assert.equal(category.featured, undefined);
+});

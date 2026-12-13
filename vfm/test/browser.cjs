@@ -394,6 +394,42 @@ test('website profile, combined rating filter, and sanitized trace through the s
   assert.match(await page.locator('.trace-details').textContent(), /HTTP 200.*POST https:\/\/filmix\.gg.*login_password=\[скрыто\]/s);
 });
 
+test('Filmix homepage shelf moves one item at a time and restores the selected card on Back', { timeout: 22000 }, async t => {
+  const page = await browserPage(t);
+  await page.route('https://**/*', route => route.abort());
+  await page.addInitScript(() => {
+    window.PalmServiceBridge = function () {};
+    window.PalmServiceBridge.prototype.call = function (path) {
+      const catalog = path.endsWith('/catalog');
+      const slide = id => `<li><a href="https://filmix.gg/film/triller/${id}-fixture.html"><img class="film-poster" title="Подборка ${id}" alt="Подборка ${id}, 2026" src="https://thumbs.filmix.gg/posters/1/thumbs/w160/${id}.jpg"><div class="film-name">Короткое</div></a></li>`;
+      const featured = Array.from({ length: 9 }, (_, index) => slide(701 + index)).join('') + slide(702) + '<li><a href="https://example.net/film/100-another.html"><img class="film-poster" title="Лишнее"></a></li>';
+      const cards = '<article class="shortstory" data-id="200"><h2 class="name"><a href="https://filmix.gg/film/triller/200-catalog.html">Обычный каталог</a></h2></article>';
+      const reply = catalog ? { returnValue:true, ok:true, featured, cards, navigation:'' } : { returnValue:true, ok:true, active:false, remembered:false };
+      setTimeout(() => this.onservicecallback?.(JSON.stringify(reply)), 20);
+    };
+  });
+  const byKey = name => page.locator(`[data-key="${name}"]`);
+  const focus = () => page.evaluate(() => document.activeElement.getAttribute('data-key'));
+  await page.goto(index);
+  await byKey('selection-701').waitFor();
+  assert.equal(await page.locator('.featured-card').count(), 7);
+  assert.equal(await byKey('selection-701').locator('.featured-name').textContent(), 'Подборка 701');
+  await byKey('selection-707').focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await focus(), 'selection-708');
+  assert.equal(await page.locator('.featured-card').first().getAttribute('data-key'), 'selection-702');
+  await page.keyboard.press('Enter');
+  await page.getByRole('heading', { name: 'Подборка 708', exact: true }).waitFor();
+  await key(page, 461);
+  await byKey('selection-708').waitFor();
+  assert.equal(await focus(), 'selection-708');
+  await byKey('selection-prev').click();
+  assert.equal(await page.locator('.featured-card').first().getAttribute('data-key'), 'selection-701');
+  await byKey('cat-s0').click();
+  await byKey('item-200').waitFor();
+  assert.equal(await page.locator('.featured-card').count(), 0);
+});
+
 test('startup restores the saved session, retries safely and persists logout', { timeout: 25000 }, async t => {
   const page = await browserPage(t);
   const refreshes = [];

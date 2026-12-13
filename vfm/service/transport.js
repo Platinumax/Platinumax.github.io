@@ -57,7 +57,7 @@ function authenticated(jar) {
   return !!(validCookie(jar.dle_user_id) && validCookie(jar.dle_password) && validCookie(jar.dle_hash));
 }
 
-function request(jar, route, fields, done, page) {
+function request(jar, route, fields, done, page, mode) {
   var body = fields ? querystring.stringify(fields) : null;
   var headers = {
     Accept: 'application/json, text/html, */*',
@@ -68,6 +68,12 @@ function request(jar, route, fields, done, page) {
     Referer: origin + (page || '/'),
     'Accept-Encoding': 'gzip, deflate'
   };
+  if (mode === 'document') {
+    headers.Accept = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
+    delete headers['X-Requested-With'];
+    delete headers.Origin;
+    delete headers.Referer;
+  }
   var cookies = cookieNames.filter(function (name) { return validCookie(jar[name]); }).map(function (name) { return name + '=' + jar[name].value; });
   if (cookies.length) { headers.Cookie = cookies.join('; '); }
   if (body !== null) {

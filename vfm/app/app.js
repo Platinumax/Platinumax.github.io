@@ -217,7 +217,8 @@
           seen[item.id] = true;
           return true;
         });
-        current.result = { items: existing.concat(unique), next: result.next, cached: result.cached };
+        var featured = result.featured && result.featured.length ? result.featured : page > 1 && current.result && current.result.featured;
+        current.result = { items: existing.concat(unique), next: result.next, cached: result.cached, featured: featured };
         current.countryPages = result.countryPages || null;
         if (!current.category && /^rating-/.test(current.sort || '')) {
           current.result.items.sort(function (a, b) {
@@ -276,7 +277,11 @@
     var current = view;
     var isSearch = current.name === 'search';
     if (isSearch) { title('Поиск'); }
-    else { catalogHeading(current.result && current.result.items[0]); }
+    else if (!current.category && !current.genre && !current.sort && !current.yearFrom && !current.yearTo &&
+        !current.country && !current.qualityMin && !current.translation && typeof current.scoreAbove !== 'number' &&
+        current.result && current.result.featured && current.result.featured.length) {
+      showFeatured(current, current.result.featured);
+    } else { catalogHeading(current.result && current.result.items[0]); }
     if (isSearch) {
       var form = el('form', 'search', null, screen);
       var input = el('input', 'field', null, form);
@@ -398,6 +403,52 @@
     if (feature.votes) { meta.push('Рейтинг ' + (feature.votes.signed > 0 ? '+' : '') + feature.votes.signed); }
     el('p', 'meta', meta.filter(Boolean).join(' · '), content);
     button(content, 'featured-card', 'Открыть карточку', function () { details(feature); }, 'button primary');
+  }
+
+  function showFeatured(current, items) {
+    var section = el('section', 'featured-shelf', null, screen);
+    var heading = el('h1', '', 'Подборка Filmix', section);
+    heading.id = 'featured-heading';
+    section.setAttribute('aria-labelledby', heading.id);
+    var controls = el('div', 'featured-controls', null, section);
+    var visible = Math.min(items.length, window.innerWidth >= 1000 ? 7 : window.innerWidth >= 740 ? 5 : 4);
+    var offset = (current.featuredOffset || 0) % items.length;
+
+    function at(slot) { return items[(offset + slot + items.length) % items.length]; }
+    function move(amount, key) {
+      offset = (offset + amount + items.length) % items.length;
+      current.featuredOffset = offset;
+      draw();
+      ensureFocus(key);
+    }
+    function draw() {
+      controls.textContent = '';
+      if (items.length > visible) {
+        button(controls, 'selection-prev', '‹', function () { move(-1, 'selection-prev'); }, 'featured-arrow')
+          .setAttribute('aria-label', 'Предыдущая карточка подборки');
+      }
+      var track = el('div', 'featured-track', null, controls);
+      for (var slot = 0; slot < visible; slot += 1) { placeFeatured(track, at(slot), slot); }
+      if (items.length > visible) {
+        button(controls, 'selection-next', '›', function () { move(1, 'selection-next'); }, 'featured-arrow')
+          .setAttribute('aria-label', 'Следующая карточка подборки');
+      }
+    }
+    current.featuredArrow = function (slot, delta) {
+      var target = slot + delta;
+      if (target >= 0 && target < visible) { ensureFocus('selection-' + at(target).id); return; }
+      if (items.length <= visible) { return; }
+      move(delta, 'selection-' + at(target).id);
+    };
+    draw();
+  }
+
+  function placeFeatured(track, item, slot) {
+    var tile = button(track, 'selection-' + item.id, '', function () { details(item); }, 'featured-card');
+    tile.setAttribute('data-featured-slot', String(slot));
+    tile.title = item.title;
+    poster(item, tile);
+    el('span', 'featured-name', item.title, tile);
   }
 
   function readFacets(done) {
@@ -1173,6 +1224,11 @@
     if (timeline && (key === 13 || key === 37 || key === 39)) {
       event.preventDefault();
       activePlayer.timelineKey(key, event.repeat);
+      return;
+    }
+    if ((key === 37 || key === 39) && node && node.hasAttribute('data-featured-slot') && view.featuredArrow) {
+      event.preventDefault();
+      view.featuredArrow(Number(node.getAttribute('data-featured-slot')), key === 37 ? -1 : 1);
       return;
     }
     if (activePlayer && (key === 415 || key === 19 || key === 412 || key === 417 || key === 413)) {
