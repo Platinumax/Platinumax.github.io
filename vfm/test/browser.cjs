@@ -559,6 +559,40 @@ test('film and series cards reflect confirmed votes and preserve counts on refus
   assert.deepEqual(await page.evaluate(() => window.testVotes), [[901, 1, 'filmix.gg'], [902, 1, 'filmix.gg']]);
 });
 
+test('website 1080p and Ultra+ remain separately selectable in playback', { timeout: 21000 }, async t => {
+  const page = await browserPage(t);
+  await page.route('https://**/*', route => route.abort());
+  await page.addInitScript(() => {
+    window.PalmServiceBridge = function () {};
+    window.PalmServiceBridge.prototype.call = function (path) {
+      const method = path.split('/').pop();
+      const response = { returnValue: true, ok: true, active: true, remembered: true };
+      if (method === 'profile') response.profile = { name: 'fixture', plan: 'pro_plus' };
+      if (method === 'catalog') response.cards = '<article class="shortstory" data-id="6423"><h2 class="name"><a href="https://filmix.gg/film/triller/6423-fixture.html">Престиж</a></h2></article>';
+      if (method === 'videos') response.tracks = [{ season: 0, episode: 0, voice: 'Дубляж', sources: [
+        { quality: 1080, variant: '1080-ultra', url: 'https://media.example/ultra.mp4' },
+        { quality: 1080, url: 'https://media.example/normal.mp4' },
+        { quality: 720, url: 'https://media.example/720.mp4' }
+      ] }];
+      setTimeout(() => this.onservicecallback?.(JSON.stringify(response)), 10);
+    };
+  });
+  const byKey = name => page.locator(`[data-key="${name}"]`);
+  await page.goto(index);
+  await byKey('item-6423').click();
+  await byKey('quality-1').waitFor();
+  assert.deepEqual(await page.locator('[data-key^="quality-"]').allTextContents(), ['1080p Ultra+', '1080p', '720p']);
+  assert.match(await byKey('quality-1').getAttribute('class'), /active/);
+  await byKey('quality-0').click();
+  await byKey('watch').click();
+  assert.match(await page.locator('.overlay').textContent(), /Дубляж · 1080p Ultra\+/);
+  assert.equal(await page.locator('video').getAttribute('src'), 'https://media.example/ultra.mp4');
+  await byKey('back-from-video').click();
+  await byKey('quality-1').click();
+  await byKey('watch').click();
+  assert.equal(await page.locator('video').getAttribute('src'), 'https://media.example/normal.mp4');
+});
+
 test('remote Back closes an open list and the diagnostic panes scroll with the arrows', { timeout: 27000 }, async t => {
   const page = await browserPage(t);
   await page.route('https://**/*', route => route.abort());

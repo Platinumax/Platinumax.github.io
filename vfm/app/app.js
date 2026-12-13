@@ -887,6 +887,16 @@
 
   function preferred(values, current) { return values.indexOf(current) !== -1 ? current : values[0]; }
 
+  function qualityKey(source) { return source.variant || source.quality; }
+
+  function qualityLabel(key) {
+    if (key === '1080-ultra') { return '1080p Ultra+'; }
+    if (key === 2160) { return '4K UHD'; }
+    return key ? key + 'p' : 'По потоку';
+  }
+
+  function qualityRank(source) { return source.quality + (source.variant === '1080-ultra' ? 0.5 : 0); }
+
   function showRating(current, container) {
     var item = current.item;
     var counts = current.votes;
@@ -985,10 +995,10 @@
     var voices = unique(options.map(function (item) { return item.voice; }));
     choice.voice = preferred(voices, choice.voice);
     var track = options.filter(function (item) { return item.voice === choice.voice; })[0];
-    var qualities = track.sources.map(function (item) { return item.quality; });
-    var preferredQuality = qualities.filter(function (quality) { return quality > 0 && quality <= 1080; })[0];
+    var qualities = track.sources.map(qualityKey);
+    var preferredQuality = qualities.filter(function (quality) { return typeof quality === 'number' && quality > 0 && quality <= 1080; })[0];
     choice.quality = preferred(qualities, choice.quality === undefined ? preferredQuality : choice.quality);
-    var source = track.sources.filter(function (item) { return item.quality === choice.quality; })[0];
+    var source = track.sources.filter(function (item) { return qualityKey(item) === choice.quality; })[0];
     var record = findHistory(item, track);
 
     function picker(label, name, values, stringify) {
@@ -1018,7 +1028,7 @@
     }
     if (track.title) { el('p', 'meta', track.title, container); }
     picker('Озвучка', 'voice', voices, String);
-    picker('Качество', 'quality', qualities, function (value) { return value ? value + 'p' : 'По потоку'; });
+    picker('Качество', 'quality', qualities, qualityLabel);
   }
 
   function history() { return core.list(storage.get('history', [])); }
@@ -1449,7 +1459,7 @@
     var overlay = el('section', 'overlay', null, stage);
     el('h1', '', current.item.title, overlay);
     el('p', 'meta', [current.track.episode ? 'Сезон ' + current.track.season + ' · серия ' + current.track.episode : '', current.track.voice,
-      current.source.quality ? current.source.quality + 'p' : ''].filter(Boolean).join(' · '), overlay);
+      current.source.quality ? qualityLabel(qualityKey(current.source)) : ''].filter(Boolean).join(' · '), overlay);
     var event = el('p', 'meta', 'Открываем видео…', overlay);
     event.setAttribute('role', 'status');
     var timeline = el('input', 'timeline', null, overlay);
@@ -1473,15 +1483,15 @@
     var next = nextTrack(current.tracks, current.track);
     if (next) {
       button(row, 'next-episode', 'Следующая серия', function () {
-        var source = next.sources.filter(function (option) { return option.quality === current.source.quality; })[0] ||
-          next.sources.filter(function (option) { return option.quality < current.source.quality; })[0] || next.sources[0];
+        var source = next.sources.filter(function (option) { return qualityKey(option) === qualityKey(current.source); })[0] ||
+          next.sources.filter(function (option) { return qualityRank(option) < qualityRank(current.source); })[0] || next.sources[0];
         replaceVideo(next, source, 0);
       });
     }
-    var lower = current.track.sources.filter(function (option) { return option.quality < current.source.quality; })[0];
+    var lower = current.track.sources.filter(function (option) { return qualityRank(option) < qualityRank(current.source); })[0];
     var lowerButton;
     if (lower) {
-      lowerButton = button(row, 'lower-quality', 'Попробовать ' + lower.quality + 'p', function () {
+      lowerButton = button(row, 'lower-quality', 'Попробовать ' + qualityLabel(qualityKey(lower)), function () {
         replaceVideo(current.track, lower, video.currentTime || player.resume);
       });
       lowerButton.hidden = true;
@@ -1513,7 +1523,7 @@
       view = { name: 'player', item: current.item, tracks: current.tracks, track: track, source: source, start: start };
       var prior = stack.length && stack[stack.length - 1].view;
       if (prior && prior.name === 'details') {
-        prior.choice = { season: track.season, episode: track.episode, voice: track.voice, quality: source.quality };
+        prior.choice = { season: track.season, episode: track.episode, voice: track.voice, quality: qualityKey(source) };
       }
       render('toggle');
     }
@@ -1620,7 +1630,7 @@
     if (!player.ready || !isFinite(video.currentTime) || (video.currentTime < 5 && !ended)) { return; }
     var current = player.view;
     var entry = { key: core.idFor(current.item, current.track), item: current.item, season: current.track.season,
-      episode: current.track.episode, voice: current.track.voice, quality: current.source.quality,
+      episode: current.track.episode, voice: current.track.voice, quality: qualityKey(current.source),
       position: Math.floor(video.currentTime), done: ended || player.ended, updatedAt: Date.now() };
     player.lastSaved = video.currentTime;
     storage.set('history', core.historyUpdate(history(), entry));

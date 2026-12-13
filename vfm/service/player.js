@@ -61,15 +61,18 @@ function mediaOptions(value, cap) {
   while ((match = variants.exec(value))) {
     var label = match[1].toLowerCase();
     var quality = label === '4k uhd' ? 2160 : label === '2k' ? 1440 : parseInt(label, 10);
+    var variant = label === '1080p ultra+' ? '1080-ultra' : '';
     var address = match[2].trim();
     if (address.indexOf('//') === 0) { address = 'https:' + address; }
-    if (quality <= cap && (label !== '1080p ultra+' || cap === 2160) &&
+    if (quality <= cap && (!variant || cap === 2160) &&
         /^https:\/\/[a-z0-9.-]+\/[^\s\\]+?\.(?:mp4|m3u8)(?:[?#][^\s\\]*)?$/i.test(address) &&
-        !accepted.some(function (source) { return source.quality === quality; })) {
-      accepted.push({ quality: quality, url: address });
+        !accepted.some(function (source) { return source.quality === quality && (source.variant || '') === variant; })) {
+      var source = { quality: quality, url: address };
+      if (variant) { source.variant = variant; }
+      accepted.push(source);
     }
   }
-  return accepted.sort(function (a, b) { return b.quality - a.quality; });
+  return accepted.sort(function (a, b) { return b.quality - a.quality || Number(!!b.variant) - Number(!!a.variant); });
 }
 
 function movieTracks(player, cap) {

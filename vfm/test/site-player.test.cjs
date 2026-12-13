@@ -12,7 +12,8 @@ function encoded(track) {
 test('Website playback uses the account entitlement and skips unfamiliar or insecure media', () => {
   const variants = [
     '[480p]https://media.example/test480.mp4', '[720p]https://media.example/test720.mp4',
-    '[1080p]https://media.example/test1080.mp4', '[360p]http://media.example/test360.mp4'
+    '[1080p]https://media.example/test1080.mp4', '[1080p Ultra+]https://media.example/test-ultra.mp4',
+    '[1080p Ultra+]https://media.example/duplicate-ultra.mp4', '[360p]http://media.example/test360.mp4'
   ].join(',');
   const response = { type: 'success', message: { translations: { lv: false, video: { Voice: encoded(variants) } } } };
   const free = player.maxQuality('var user_data = {is_user_pro: 0, is_user_pro_plus: 0, is_user_loyal: 0};');
@@ -22,6 +23,10 @@ test('Website playback uses the account entitlement and skips unfamiliar or inse
   assert.equal(plus, 2160);
   assert.deepEqual(player.movieTracks(response, free).tracks[0].sources.map(source => source.quality), [720, 480]);
   assert.deepEqual(player.movieTracks(response, pro).tracks[0].sources.map(source => source.quality), [1080, 720, 480]);
+  assert.deepEqual(player.movieTracks(response, plus).tracks[0].sources.slice(0, 2), [
+    { quality: 1080, variant: '1080-ultra', url: 'https://media.example/test-ultra.mp4' },
+    { quality: 1080, url: 'https://media.example/test1080.mp4' }
+  ]);
   response.message.translations.lv = true;
   assert.deepEqual(player.movieTracks(response, pro), { code: 'locked' });
 });
