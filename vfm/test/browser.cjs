@@ -348,6 +348,10 @@ test('website profile, combined rating filter, and sanitized trace through the s
       if (method === 'catalog') {
         window.lastCatalogue = data;
         response = { returnValue: true, ok: true, cards: card(401, 2024, 280) + card(402, 2024, 250) + card(403, 2025, 315), navigation: '' };
+        if (data.country) {
+          window.countryCatalogue = (window.countryCatalogue || []).concat([data.category, data.page]);
+          response.cards = card(data.category === 's0' ? 411 : 412, 2024, 280);
+        }
       }
       if (method === 'facets') response = { returnValue: true, ok: true, choices: { countries: [{ id: '2', name: 'США' }], translation: [{ id: '1', name: 'Дублированный' }] } };
       if (method === 'trace') response = { returnValue: true, ok: true, entries: [{ at: Date.now(), ms: 45, method: 'POST', url: 'https://filmix.gg/engine/ajax/user_auth.php', status: 200, request: 'login_password=[скрыто]', response: 'AUTHORIZED' }] };
@@ -360,6 +364,9 @@ test('website profile, combined rating filter, and sanitized trace through the s
   assert.equal(await byKey('nav-account').textContent(), 'fixture_login · Free');
   await byKey('cat-s0').click();
   await byKey('filters').click();
+  await byKey('score-above').focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-key')), 'filter-country');
   await byKey('release-year').selectOption('2024');
   await byKey('score-above').fill('250');
   await byKey('apply-filters').click();
@@ -367,6 +374,20 @@ test('website profile, combined rating filter, and sanitized trace through the s
   assert.equal(await byKey('item-401').locator('.rating-badge').textContent(), '+280');
   assert.match(await byKey('item-401').locator('.tile-votes').textContent(), /450.*170/);
   assert.deepEqual(await page.evaluate(() => [window.lastCatalogue.yearFrom, window.lastCatalogue.yearTo, window.lastCatalogue.sort]), [2024, 2024, 'rating-desc']);
+  await byKey('cat-all').click();
+  await byKey('filters').click();
+  await byKey('score-above').focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-key')), 'filter-country');
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-key')), 'score-above');
+  await byKey('filter-country').selectOption('c2');
+  await byKey('apply-filters').click();
+  await byKey('item-411').waitFor();
+  await byKey('next').click();
+  await byKey('item-412').waitFor();
+  assert.equal(await byKey('item-411').count(), 1);
+  assert.deepEqual(await page.evaluate(() => window.countryCatalogue), ['s0', 1, 's7', 1]);
   await byKey('nav-diagnostics').click();
   await byKey('open-trace').click();
   await page.getByText('AUTHORIZED', { exact: true }).waitFor();

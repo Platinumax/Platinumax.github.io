@@ -38,3 +38,14 @@ test('An empty verified search can be displayed while an unrecognized page fails
   assert.equal((await call('<script>var res_count=0;</script>')).empty, true);
   assert.equal((await call('<h1>Unexpected page</h1>')).ok, false);
 });
+
+test('Empty country sections use the Filmix filter markup and preserve network errors', async () => {
+  const load = (status, body) => new Promise(resolve => catalog.load((jar, route, fields, done) => {
+    assert.equal(route, '/multser/c30-y2024');
+    done(null, status, body);
+  }, { page: 1, category: 's93', country: 'c30', yearFrom: 2024, yearTo: 2024 }, resolve));
+  const body = "<div id='dle-content'><script>var filter_data={};</script></div>";
+  assert.equal((await load(200, body)).empty, true);
+  assert.equal((await load(503, body)).status, 503);
+  assert.equal((await load(200, '<title>Unexpected</title>')).ok, false);
+});

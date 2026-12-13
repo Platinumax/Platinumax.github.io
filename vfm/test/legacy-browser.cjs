@@ -223,6 +223,9 @@ async function main() {
     await until('document.querySelector("[data-key=nav-account]").textContent.indexOf("old_engine_login · Free") !== -1');
     await evaluate('document.querySelector("[data-key=cat-s0]").click(); document.querySelector("[data-key=filters]").click();');
     await until('document.querySelector("[data-key=filter-country]").options.length > 1');
+    await evaluate('document.querySelector("[data-key=score-above]").focus()');
+    await evaluate(send(39));
+    assert.equal(await evaluate('document.activeElement.getAttribute("data-key")'), 'filter-country');
     await evaluate('document.querySelector("[data-key=release-year]").value="2024"; document.querySelector("[data-key=score-above]").value="250"; document.querySelector("[data-key=apply-filters]").click();');
     await until('document.querySelectorAll(".tile").length === 1 && !!document.querySelector("[data-key=item-501] .rating-badge")');
     assert(await evaluate('window.legacyCatalogue.yearFrom === 2024 && window.legacyCatalogue.yearTo === 2024 && window.legacyCatalogue.sort === "rating-desc"'));

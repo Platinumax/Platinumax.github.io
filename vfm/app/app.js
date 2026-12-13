@@ -218,6 +218,7 @@
           return true;
         });
         current.result = { items: existing.concat(unique), next: result.next, cached: result.cached };
+        current.countryPages = result.countryPages || null;
         if (!current.category && /^rating-/.test(current.sort || '')) {
           current.result.items.sort(function (a, b) {
             if (!a.votes || !b.votes) { return (b.votes ? 1 : 0) - (a.votes ? 1 : 0); }
@@ -306,7 +307,6 @@
       button(filter, 'cat-' + (category.id || 'all'), category.label, function () {
         if (current.category === category.id) { return; }
         current.category = category.id; current.genre = ''; current.genres = []; current.pickingGenre = false;
-        if (!current.category) { current.country = ''; current.countryLabel = ''; }
         resetCatalog('cat-' + (category.id || 'all'));
       }, 'chip' + (current.category === category.id ? ' active' : ''));
     });
@@ -443,8 +443,7 @@
     score.type = 'number'; score.step = '1'; score.placeholder = '250';
     score.value = typeof current.scoreAbove === 'number' ? String(current.scoreAbove) : '';
     score.setAttribute('data-key', 'score-above');
-    var country = selectField(fields, 'filter-country', 'Страна', [['', 'Любая']], '');
-    country.disabled = isSearch || !current.category;
+    var country = isSearch ? null : selectField(fields, 'filter-country', 'Страна', [['', 'Любая']], '');
     var quality = selectField(fields, 'filter-quality', 'Качество релиза', [['', 'Любое'], ['480', 'От 480p'], ['720', 'От 720p'],
       ['1080', 'От 1080p'], ['2160', '4K']], String(current.qualityMin || ''));
     var translation = selectField(fields, 'filter-translation', 'Озвучка', [['', 'Любая']], '');
@@ -455,7 +454,7 @@
     }
     function loadOptions(facets) {
       fillChoices(translation, facets.translation.map(function (entry) { return [entry.name, entry.name]; }), current.translation);
-      if (!country.disabled) {
+      if (country) {
         fillChoices(country, facets.countries.map(function (entry) { return ['c' + entry.id, entry.name]; }), current.country);
       }
     }
@@ -468,7 +467,6 @@
         loading.hidden = true;
       });
     }
-    if (country.disabled) { el('p', 'meta', 'Страны доступны в разделах каталога: фильмы, сериалы и мультфильмы.', panel); }
     var warning = el('p', 'meta', '', panel);
     function apply(event) {
       if (event) { event.preventDefault(); }
@@ -479,7 +477,7 @@
       current.yearFrom = from || undefined;
       current.yearTo = to || undefined;
       current.scoreAbove = score.value.trim() === '' ? undefined : Number(score.value);
-      current.country = country.disabled ? '' : country.value;
+      current.country = country ? country.value : '';
       current.countryLabel = current.country ? country.options[country.selectedIndex].textContent : '';
       current.qualityMin = Number(quality.value) || undefined;
       current.translation = translation.value;
@@ -490,7 +488,8 @@
     var row = el('div', 'row', null, panel);
     button(row, 'apply-filters', 'Применить', apply, 'button primary').type = 'submit';
     button(row, 'clear-filters', 'Сбросить', function () {
-      date.value = first.value = last.value = score.value = country.value = quality.value = translation.value = '';
+      date.value = first.value = last.value = score.value = quality.value = translation.value = '';
+      if (country) { country.value = ''; }
       apply();
     });
     panel.addEventListener('submit', apply);
@@ -1183,7 +1182,7 @@
       else if (key === 415 && activePlayer.video.paused || key === 19 && !activePlayer.video.paused) { activePlayer.toggle(); }
       return;
     }
-    if (key >= 37 && key <= 40 && !(input && (key === 37 || key === 39))) {
+    if (key >= 37 && key <= 40 && !(input && node.type !== 'number' && (key === 37 || key === 39))) {
       event.preventDefault();
       if (activePlayer && activePlayer.stage.className.indexOf('controls-hidden') !== -1) { activePlayer.showControls(); return; }
       if (!node || !node.getAttribute('data-key')) { ensureFocus(''); return; }

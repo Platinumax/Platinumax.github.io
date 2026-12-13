@@ -1,6 +1,8 @@
 (function (window, core) {
   'use strict';
 
+  var sections = core.categories.filter(function (entry) { return !!entry.id; }).map(function (entry) { return entry.id; });
+
   function matches(item, filters) {
     if (filters.query && (filters.category && item.section !== filters.category || filters.genre &&
         !item.genreOptions.some(function (genre) { return genre.id === filters.genre; }))) { return false; }
@@ -11,7 +13,7 @@
     return !!item.votes && item.votes.signed > filters.scoreAbove;
   }
 
-  function parse(batch, page, filters) {
+  function parse(batch, page) {
     var template = document.createElement('template');
     template.innerHTML = batch.cards + batch.navigation;
     var fragment = template.content;
@@ -68,6 +70,47 @@
   }
 
   function create(call, mobile, storage) {
+    function website(data, done) {
+      call('catalog', data, function (error, batch) {
+        if (error) { done(error); return; }
+        var result;
+        try { result = parse(batch, data.page); } catch (ignore) { result = null; }
+        if (!result) { done({ code: 'response' }); return; }
+        result.items = result.items.filter(function (item) { return matches(item, data); });
+        done(null, result);
+      });
+    }
+
+    function allCountries(data, previous, done) {
+      var pages = previous ? previous.pages.slice() : sections.map(function () { return 1; });
+      var nextSection = previous ? previous.nextSection : 0;
+      function readNext() {
+        var offset = 0;
+        while (offset < sections.length && !pages[(nextSection + offset) % sections.length]) { offset += 1; }
+        if (offset === sections.length) { done(null, { items: [], next: false }); return; }
+        var index = (nextSection + offset) % sections.length;
+        var scoped = {};
+        Object.keys(data).forEach(function (key) { scoped[key] = data[key]; });
+        scoped.category = sections[index];
+        scoped.page = pages[index];
+        website(scoped, function (error, result) {
+          if (error && error.status !== 404) { done(error); return; }
+          nextSection = (index + 1) % sections.length;
+          if (error) {
+            pages[index] = 0;
+            readNext();
+            return;
+          }
+          pages[index] = result.next ? pages[index] + 1 : 0;
+          if (!result.items.length && !pages[index]) { readNext(); return; }
+          result.next = pages.some(function (page) { return page > 0; });
+          result.countryPages = { pages: pages, nextSection: nextSection };
+          done(null, result);
+        });
+      }
+      readNext();
+    }
+
     return function (query, page, done, filters) {
       filters = filters || {};
       var data = { query: query, page: page, category: filters.category || '', genre: filters.genre || '',
@@ -77,6 +120,10 @@
         typeof data.scoreAbove === 'number' || /^rating-/.test(data.sort || '');
       if (!restricted && (filters.sort === 'year' || (data.genre && !/^web-/.test(data.genre)))) {
         mobile(query, page, done, filters); return;
+      }
+      if (data.country && !data.category && !query) {
+        allCountries(data, page > 1 ? filters.countryPages : null, done);
+        return;
       }
       var key = page === 1 && !query && !data.genre && !restricted ? 'catalog-' + (data.category || 'all') : '';
       function fallback(siteError) {
@@ -90,13 +137,9 @@
           done(siteError || error);
         }, filters);
       }
-      call('catalog', data, function (error, batch) {
+      website(data, function (error, result) {
         if (error && error.code === 'search_short') { done(error); return; }
         if (error) { fallback(error); return; }
-        var result;
-        try { result = parse(batch, page, data); } catch (ignore) { result = null; }
-        if (!result) { fallback({ code: 'response' }); return; }
-        result.items = result.items.filter(function (item) { return matches(item, data); });
         if (key && result.items.length) { storage.set(key, result); }
         done(null, result);
       });

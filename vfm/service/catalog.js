@@ -99,6 +99,9 @@ function load(send, data, respond) {
         if (Number(match[1]) > data.page) { batch.next = true; break; }
       }
     }
+    if (!request.search && data.country && !batch.cards && /\bid=["']dle-content["'][^>]*>\s*<script>\s*var\s+filter_data\s*=\s*\{/i.test(html)) {
+      batch.empty = true;
+    }
     if ((!batch.cards && !batch.empty) || batch.cards.length + batch.navigation.length > 180000) {
       respond({ ok: false, code: 'response', status: status }); return;
     }
