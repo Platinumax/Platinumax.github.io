@@ -207,7 +207,8 @@ test('mock catalog, ordinary remote navigation, sign-in errors, live media eleme
   await byKey('quality-1').click();
   await byKey('watch').click();
   await byKey('next-episode').click();
-  assert.match(await page.locator('.overlay .meta').first().textContent(), /Сезон 1 · серия 2.*240p/);
+  assert.match(await page.locator('.player-episode').textContent(), /Сезон 1 · серия 2/);
+  assert.equal(await byKey('player-quality').inputValue(), '240');
   assert.deepEqual(errors, []);
 });
 
@@ -223,17 +224,18 @@ test('one-second remote seek, quality and voice changes preserve a paused frame'
   await byKey('watch').click();
   await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0);
   await key(page, 19);
-  await media.evaluate(video => new Promise(resolve => {
-    video.addEventListener('seeked', resolve, { once:true });
-    video.currentTime = 6;
-  }));
+  await byKey('timeline').evaluate(timeline => {
+    timeline.value = '6';
+    timeline.dispatchEvent(new Event('change', {bubbles:true}));
+  });
+  await page.waitForFunction(() => { const video = document.querySelector('video'); return video.paused && !video.seeking && video.currentTime === 6; });
   await byKey('seek-step').focus();
   await key(page, 13);
   await key(page, 38);
   await key(page, 38);
   await key(page, 13);
   assert.equal(await byKey('seek-step').inputValue(), '1');
-  assert.equal(await byKey('forward').textContent(), '+1 сек');
+  assert.equal(await byKey('forward').getAttribute('aria-label'), 'Вперёд на 1 сек');
   await byKey('timeline').focus();
   await key(page, 39);
   assert.equal(await media.evaluate(video => video.currentTime), 6);
@@ -242,20 +244,74 @@ test('one-second remote seek, quality and voice changes preserve a paused frame'
   await key(page, 39);
   await key(page, 13);
   await page.waitForFunction(() => { const video = document.querySelector('video'); return video.paused && !video.seeking && Math.abs(video.currentTime - 7) < 0.15; });
-  await byKey('hide-player-controls').click();
+  await key(page, 38);
   assert.equal(await page.locator('.stage.controls-hidden').count(), 1);
   await key(page, 13);
   assert.equal(await page.locator('.stage.controls-hidden').count(), 0);
   assert.equal(await media.evaluate(video => video.paused), true);
+  const menu = byKey('player-quality');
+  await menu.focus();
+  await key(page, 13);
+  const anchor = await menu.boundingBox();
+  const list = await page.locator('.choice-panel').boundingBox();
+  assert(list.y + list.height < anchor.y, 'player quality menu opens above its selector');
+  await key(page, 461);
+  for (const width of [1280, 720]) {
+    await page.setViewportSize({width, height:720});
+    const bounds = await page.locator('.overlay [data-key]').evaluateAll(nodes => nodes.map(node => {
+      const b = node.getBoundingClientRect();
+      return [b.left - 5, b.top - 5, b.right + 5, b.bottom + 5];
+    }));
+    assert(bounds.every((box, i) => box[0] >= 0 && box[2] <= width && bounds.slice(i+1).every(other =>
+      Math.min(box[2], other[2]) <= Math.max(box[0], other[0]) || Math.min(box[3], other[3]) <= Math.max(box[1], other[1]))));
+  }
   await byKey('player-quality').selectOption('240');
   await page.waitForFunction(() => { const video = document.querySelector('video'); return video.paused && !video.seeking && /test-240\.mp4$/.test(video.src) && Math.abs(video.currentTime - 7) < 0.15; });
   await byKey('player-voice').selectOption('0');
   await byKey('player-voice').selectOption('1');
   await page.waitForFunction(() => { const video = document.querySelector('video'); return video.paused && video.muted && !video.seeking && Math.abs(video.currentTime - 7) < 0.15; });
-  await byKey('retry-video').click();
-  await page.waitForFunction(() => { const video = document.querySelector('video'); return video.paused && !video.seeking && Math.abs(video.currentTime - 7) < 0.15; });
+  assert.equal(await page.locator('[data-key="retry-video"], [data-key="back-from-video"], [data-key="hide-player-controls"]').count(),0);
   await page.reload();
   assert.equal(await page.evaluate(() => localStorage.getItem('vfm.seekStep')), '1');
+});
+
+test('legacy webOS paused seek repaints the video and stops muted refresh', { timeout: 21000 }, async t => {
+  const page = await browserPage(t, { userAgent:'Mozilla/5.0 (Web0S) AppleWebKit/537.36 Chrome/38.0.2125.122 Safari/537.36' });
+  await page.route('https://**/*', route => route.abort());
+  const byKey = name => page.locator(`[data-key="${name}"]`);
+  await page.goto(index);
+  await byKey('nav-diagnostics').click();
+  await byKey('test-player').click();
+  await byKey('item-100000001').click();
+  await byKey('watch').click();
+  await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0.1);
+  await key(page, 19);
+  await page.evaluate(() => {
+    window.frameRefreshes = 0;
+    const video = document.querySelector('video');
+    video.addEventListener('playing', () => { if (video.muted) window.frameRefreshes += 1; });
+  });
+  const timeline = byKey('timeline');
+  async function stillAt(target, refreshCount) {
+    await timeline.evaluate((node, seconds) => {
+      node.value = seconds;
+      node.dispatchEvent(new Event('change', {bubbles:true}));
+    }, String(target));
+    await page.waitForFunction(({target,refreshCount}) => {
+      const video = document.querySelector('video');
+      return window.frameRefreshes >= refreshCount && video.paused && !video.muted && !video.seeking &&
+        Math.abs(video.currentTime - target) < 0.65;
+    }, {target,refreshCount});
+    await timeline.focus();
+    await key(page, 38);
+    return page.screenshot({clip:{x:430, y:195, width:230, height:120}});
+  }
+  const before = await stillAt(6, 1);
+  await key(page, 13);
+  const after = await stillAt(7, 2);
+  assert(!before.equals(after), 'the displayed pixels change after seeking on pause');
+  await key(page, 461);
+  assert.equal(await page.locator('video').count(), 0);
 });
 
 test('keyboard Enter confirms each account field, while only the button sends one sign-in', { timeout: 25000 }, async t => {
@@ -633,12 +689,12 @@ test('website 1080p and Ultra+ remain separately selectable in playback', { time
   assert.match(await byKey('quality-1').getAttribute('class'), /active/);
   await byKey('quality-0').click();
   await byKey('watch').click();
-  assert.match(await page.locator('.overlay').textContent(), /Дубляж · 1080p Ultra\+/);
+  assert.equal(await byKey('player-quality').inputValue(), '1080-ultra');
   assert.equal(await page.locator('video').getAttribute('src'), 'https://media.example/ultra-1.mp4');
-  await byKey('retry-video').click();
+  await page.getByRole('button', { name:'Повторить загрузку', exact:true }).click();
   await page.waitForFunction(() => document.querySelector('video')?.src === 'https://media.example/ultra-2.mp4');
-  assert.match(await page.locator('.overlay').textContent(), /Дубляж · 1080p Ultra\+/);
-  await byKey('back-from-video').click();
+  assert.equal(await byKey('player-quality').inputValue(), '1080-ultra');
+  await key(page, 461);
   await byKey('quality-1').click();
   await byKey('watch').click();
   assert.equal(await page.locator('video').getAttribute('src'), 'https://media.example/normal.mp4');

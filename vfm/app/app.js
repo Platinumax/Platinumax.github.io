@@ -25,6 +25,7 @@
   var choicePopup = null;
   var seekSteps = [1, 5, 10, 30, 60];
   var seekStep = storage.get('seekStep', 10);
+  var legacyPauseFrame = /Chrome\/38\./.test(window.navigator.userAgent) && /Web[O0]S|WebAppManager/i.test(window.navigator.userAgent);
   if (seekSteps.indexOf(seekStep) === -1) { seekStep = 10; }
 
   var examples = [
@@ -560,8 +561,8 @@
     });
   }
 
-  function selectField(parent, key, label, choices, selected) {
-    var frame = el('label', 'filter-field', label, parent);
+  function selectField(parent, key, label, choices, selected, compact) {
+    var frame = el('label', compact ? 'player-picker' : 'filter-field', compact ? '' : label, parent);
     var node = el('select', 'field', null, frame);
     node.setAttribute('data-key', key);
     node.setAttribute('aria-haspopup', 'listbox');
@@ -571,6 +572,7 @@
     node.addEventListener('mousedown', function (event) { event.preventDefault(); });
     node.addEventListener('click', function (event) { event.preventDefault(); openChoices(node, label); });
     node.choiceLabel = label;
+    if (compact) { node.setAttribute('aria-label', label); node.choiceAbove = true; }
     return node;
   }
 
@@ -618,7 +620,7 @@
     if (choicePopup || node.disabled) { return; }
     var options = Array.prototype.filter.call(node.options, function (option) { return !option.disabled; });
     if (!options.length) { return; }
-    var backdrop = el('div', 'choice-backdrop', null, document.body);
+    var backdrop = el('div', node.choiceAbove ? 'choice-backdrop choice-above' : 'choice-backdrop', null, document.body);
     var panel = el('section', 'choice-panel', null, backdrop);
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-labelledby', 'choice-title');
@@ -639,7 +641,13 @@
       if (option.selected) { index = position; }
       return item;
     });
-    el('p', 'meta choice-hint', '↑ ↓ — выбрать · OK — применить · Back — закрыть', panel);
+    if (node.choiceAbove) {
+      var anchor = node.getBoundingClientRect();
+      var screenWidth = document.documentElement.clientWidth;
+      panel.style.left = Math.max(12, Math.min(anchor.right - panel.offsetWidth, screenWidth - panel.offsetWidth - 12)) + 'px';
+      panel.style.bottom = Math.round(document.documentElement.clientHeight - anchor.top + 10) + 'px';
+      list.style.maxHeight = Math.max(42, Math.min(300, anchor.top - 76)) + 'px';
+    } else { el('p', 'meta choice-hint', '↑ ↓ — выбрать · OK — применить · Back — закрыть', panel); }
     backdrop.addEventListener('click', function (event) { if (event.target === backdrop) { closeChoices(true); } });
     node.setAttribute('aria-expanded', 'true');
     choicePopup = { owner: view, key: node.getAttribute('data-key'), backdrop: backdrop, list: list, items: items, index: -1 };
@@ -1472,36 +1480,41 @@
     video.preload = 'auto'; video.muted = !!current.track.mute;
     var overlay = el('section', 'overlay', null, stage);
     el('h1', '', current.item.title, overlay);
-    el('p', 'meta', [current.track.episode ? 'Сезон ' + current.track.season + ' · серия ' + current.track.episode : '', current.track.voice,
-      current.source.quality ? qualityLabel(qualityKey(current.source)) : ''].filter(Boolean).join(' · '), overlay);
-    var event = el('p', 'meta', 'Открываем видео…', overlay);
+    if (current.track.episode) { el('p', 'player-episode', 'Сезон ' + current.track.season + ' · серия ' + current.track.episode, overlay); }
+    var event = el('p', 'player-status', 'Открываем видео…', overlay);
     event.setAttribute('role', 'status');
-    var timeline = el('input', 'timeline', null, overlay);
-    timeline.type = 'range'; timeline.min = '0'; timeline.max = '0'; timeline.value = '0'; timeline.step = '1';
-    timeline.disabled = true;
-    timeline.setAttribute('data-key', 'timeline');
-    timeline.setAttribute('aria-label', 'Позиция просмотра. Стрелки выбирают, OK перематывает.');
-    var time = el('p', 'meta', null, overlay);
-    var target = el('span', 'seek-position', '', time);
-    var played = el('span', '', '0:00', time);
-    var preferences = el('div', 'row player-preferences', null, overlay);
-    var row = el('div', 'row player-actions', null, overlay);
-    var player = { video: video, view: current, stage: stage, lastSaved: -1, ready: false, resume: current.start,
-      ended: false, pending: null, timeline: timeline, wantsPlay: !current.paused, retrying: false, problem: false, waitTimer: null,
-      lastPosition: current.start || 0 };
-    activePlayer = player;
-    var toggle = button(row, 'toggle', player.wantsPlay ? 'Пауза' : 'Смотреть', function () {
-      if (video.error) { retrySource(); return; }
+    var line = el('div', 'row player-line', null, overlay);
+    var toggle = button(line, 'toggle', '', function () {
+      if (video.error || player.problem) { retrySource(); return; }
       if (player.wantsPlay && !player.ended && (!video.paused || !player.ready)) { player.pause(); return; }
       if (player.ended) { seekTo(0); player.ended = false; }
       requestPlay();
       showControls();
-    }, 'button primary');
-    var rewind = button(row, 'rewind', '', function () { seek(-seekStep); });
-    var forward = button(row, 'forward', '', function () { seek(seekStep); });
-    var stepField = selectField(preferences, 'seek-step', 'Шаг перемотки', seekSteps.map(function (step) {
+    }, 'player-toggle');
+    var timeline = el('input', 'timeline', null, line);
+    timeline.type = 'range'; timeline.min = '0'; timeline.max = '0'; timeline.value = '0'; timeline.step = '1';
+    timeline.disabled = true;
+    timeline.setAttribute('data-key', 'timeline');
+    timeline.setAttribute('aria-label', 'Позиция просмотра. Стрелки выбирают, OK перематывает.');
+    var time = el('div', 'player-time', null, line);
+    var target = el('span', 'seek-position', '', time);
+    var played = el('span', '', '0:00', time);
+    var row = el('div', 'row player-options', null, overlay);
+    var skips = el('div', 'player-options-left', null, row);
+    var player = { video: video, view: current, stage: stage, lastSaved: -1, ready: false, resume: current.start,
+      ended: false, pending: null, timeline: timeline, wantsPlay: !current.paused, retrying: false, problem: false, waitTimer: null,
+      lastPosition: current.start || 0 };
+    activePlayer = player;
+    updateToggle();
+    var rewind = button(skips, 'rewind', '', function () { seek(-seekStep); }, 'player-small');
+    el('span', 'skip-icon skip-left', null, rewind).setAttribute('aria-hidden', 'true');
+    var rewindLabel = el('span', '', '', rewind);
+    var stepField = selectField(skips, 'seek-step', 'Шаг перемотки', seekSteps.map(function (step) {
       return [String(step), step + ' сек'];
-    }), String(seekStep));
+    }), String(seekStep), true);
+    var forward = button(skips, 'forward', '', function () { seek(seekStep); }, 'player-small');
+    var forwardLabel = el('span', '', '', forward);
+    el('span', 'skip-icon', null, forward).setAttribute('aria-hidden', 'true');
     stepField.addEventListener('change', function () {
       seekStep = Number(stepField.value);
       storage.set('seekStep', seekStep);
@@ -1509,63 +1522,56 @@
       showControls();
     });
     updateSeekLabels();
-    if (current.track.sources.length > 1) {
-      var qualityField = selectField(preferences, 'player-quality', 'Качество', current.track.sources.map(function (source) {
-        var key = qualityKey(source);
-        return [String(key), qualityLabel(key)];
-      }), String(qualityKey(current.source)));
-      qualityField.addEventListener('change', function () {
-        var source = current.track.sources.filter(function (option) { return String(qualityKey(option)) === qualityField.value; })[0];
-        if (source && source !== current.source) { replaceVideo(current.track, source, position(), 'player-quality'); }
-      });
-    }
-    var voices = core.list(current.tracks).filter(function (track) { return sameEpisode(track, current.track) && track.sources.length; });
-    if (voices.length > 1) {
-      var voiceField = selectField(preferences, 'player-voice', 'Озвучка', voices.map(function (track, index) {
-        return [String(index), track.voice];
-      }), String(voices.indexOf(current.track)));
-      voiceField.addEventListener('change', function () {
-        var track = voices[Number(voiceField.value)];
-        if (!track || track === current.track) { return; }
-        replaceVideo(track, sameQuality(track, current.source) || lowerQuality(track, current.source) || track.sources[0], position(), 'player-voice');
-      });
-    }
     var next = nextTrack(current.tracks, current.track);
     if (next) {
       button(row, 'next-episode', 'Следующая серия', function () {
         replaceVideo(next, sameQuality(next, current.source) || lowerQuality(next, current.source) || next.sources[0], 0, 'toggle');
-      });
+      }, 'player-small player-next');
     }
-    var lower = lowerQuality(current.track, current.source);
-    var lowerButton;
-    if (lower) {
-      lowerButton = button(row, 'lower-quality', 'Попробовать ' + qualityLabel(qualityKey(lower)), function () {
-        replaceVideo(current.track, lower, position(), 'toggle');
-      });
-      lowerButton.hidden = true;
-    }
-    button(row, 'retry-video', 'Перезапустить', retrySource);
-    button(row, 'hide-player-controls', 'Скрыть панель', function () {
-      player.cancelSeek();
-      window.clearTimeout(player.hideTimer);
-      stage.className = 'stage controls-hidden';
+    var streams = el('div', 'player-options-right', null, row);
+    var voices = core.list(current.tracks).filter(function (track) { return sameEpisode(track, current.track) && track.sources.length; });
+    if (!voices.length) { voices = [current.track]; }
+    var voiceField = selectField(streams, 'player-voice', 'Озвучка', voices.map(function (track, index) {
+      return [String(index), track.voice];
+    }), String(voices.indexOf(current.track)), true);
+    voiceField.addEventListener('change', function () {
+      var track = voices[Number(voiceField.value)];
+      if (!track || track === current.track) { return; }
+      replaceVideo(track, sameQuality(track, current.source) || lowerQuality(track, current.source) || track.sources[0], position(), 'player-voice');
     });
-    button(row, 'back-from-video', 'Назад', back);
+    var qualityField = selectField(streams, 'player-quality', 'Качество', current.track.sources.map(function (source) {
+      var key = qualityKey(source);
+      return [String(key), qualityLabel(key)];
+    }), String(qualityKey(current.source)), true);
+    qualityField.addEventListener('change', function () {
+      var source = current.track.sources.filter(function (option) { return String(qualityKey(option)) === qualityField.value; })[0];
+      if (source && source !== current.source) { replaceVideo(current.track, source, position(), 'player-quality'); }
+    });
     player.toggle = function () { toggle.click(); };
     player.pause = function () {
       player.wantsPlay = false;
+      stopFrameRefresh();
       video.pause();
-      toggle.textContent = 'Смотреть';
+      player.pausedTarget = video.currentTime;
+      updateToggle();
       clearWait();
       showControls();
       savePosition(player, false);
     };
     player.showControls = showControls;
+    player.verticalKey = function (key, node, repeat) {
+      if (key !== 38 && key !== 40) { return false; }
+      if (key === 38 && line.contains(node)) { if (!repeat) { hideControls(); } return true; }
+      if (key === 38) { focusAndReveal(skips.contains(node) || timeline.disabled ? toggle : timeline); }
+      else if (line.contains(node)) { focusAndReveal(stepField); }
+      showControls();
+      return true;
+    };
     player.step = function (direction) { seek(direction * seekStep); };
     player.timelineKey = function (key, repeat) {
       if (key === 13) { if (player.pending !== null) { seekTo(player.pending); } return; }
       var step = repeat && seekStep >= 5 ? Math.max(60, seekStep) : seekStep;
-      previewSeek((player.pending === null ? video.currentTime : player.pending) + (key === 37 ? -step : step));
+      previewSeek((player.pending === null ? position() : player.pending) + (key === 37 ? -step : step));
     };
     player.cancelSeek = function () {
       if (player.pending === null) { return false; }
@@ -1575,12 +1581,24 @@
     };
 
     function updateSeekLabels() {
-      rewind.textContent = '−' + seekStep + ' сек';
-      forward.textContent = '+' + seekStep + ' сек';
+      rewindLabel.textContent = '−' + seekStep;
+      forwardLabel.textContent = '+' + seekStep;
+      rewind.setAttribute('aria-label', 'Назад на ' + seekStep + ' сек');
+      forward.setAttribute('aria-label', 'Вперёд на ' + seekStep + ' сек');
       timeline.setAttribute('aria-label', 'Позиция просмотра. Шаг ' + seekStep + ' сек. OK применяет, Back отменяет.');
     }
 
-    function position() { return player.resume || video.currentTime || player.lastPosition; }
+    function updateToggle() {
+      var playing = player.wantsPlay && !player.ended && !player.problem;
+      toggle.setAttribute('data-playing', String(playing));
+      toggle.setAttribute('aria-label', player.problem ? 'Повторить загрузку' : playing ? 'Пауза' : 'Смотреть');
+    }
+
+    function position() {
+      if (player.resume) { return player.resume; }
+      if (!player.wantsPlay && typeof player.pausedTarget === 'number') { return player.pausedTarget; }
+      return video.currentTime || player.lastPosition;
+    }
 
     function replaceVideo(track, source, start, key, tracks) {
       stopPlayer();
@@ -1598,7 +1616,7 @@
       if (player.retrying) { return; }
       player.pending = null;
       updateTime();
-      if (current.item.example) { replaceVideo(current.track, current.source, position(), 'retry-video'); return; }
+      if (current.item.example) { replaceVideo(current.track, current.source, position(), 'toggle'); return; }
       player.retrying = true;
       clearWait();
       event.textContent = 'Получаем новый адрес видео…';
@@ -1611,10 +1629,10 @@
           return sameEpisode(option, current.track) && option.voice === current.track.voice;
         })[0];
         var source = track && sameQuality(track, current.source);
-        if (!error && source) { replaceVideo(track, source, position(), 'retry-video', tracks); return; }
+        if (!error && source) { replaceVideo(track, source, position(), 'toggle', tracks); return; }
         player.problem = true;
+        updateToggle();
         event.textContent = error ? 'Не удалось обновить адрес. ' + message(error) : 'Выбранное качество больше недоступно у Filmix.';
-        if (lowerButton) { lowerButton.hidden = false; }
         log('Плеер', 'Обновление источника · ' + (error ? error.code : 'качество недоступно'));
         showControls();
       }, current.item);
@@ -1622,7 +1640,10 @@
 
     function valid() { return player === activePlayer; }
     function requestPlay() {
+      stopFrameRefresh();
+      player.pausedTarget = null;
       player.wantsPlay = true;
+      updateToggle();
       video.muted = !!current.track.mute;
       if (video.readyState < 3) { waitForVideo(player.ready ? 'буферизация' : 'загрузка'); }
       try {
@@ -1630,21 +1651,56 @@
         if (request && typeof request['catch'] === 'function') { request['catch'](function (error) {
           if (valid() && error.name === 'NotAllowedError') {
             player.pause();
-            event.textContent = 'Нажмите «Смотреть», чтобы запустить видео.';
+            event.textContent = 'Нажмите ▶, чтобы запустить видео.';
           }
         }); }
       } catch (error) { mediaProblem('Движок телевизора отклонил запуск видео.', 'запуск'); }
     }
     function seek(delta) {
-      seekTo(video.currentTime + delta);
+      seekTo(position() + delta);
     }
     function bounded(position) { return Math.max(0, Math.min(video.duration - 0.1, position)); }
     function seekTo(position) {
       if (!player.ready || timeline.disabled) { return; }
       player.pending = null;
-      try { video.currentTime = bounded(position); player.lastPosition = video.currentTime; player.ended = false; }
+      try { applyPosition(bounded(position)); player.ended = false; }
       catch (error) { mediaProblem('Перемотка недоступна для этого потока.', 'перемотка'); }
       updateTime(); showControls();
+    }
+
+    function applyPosition(seconds) {
+      stopFrameRefresh();
+      if (!player.wantsPlay) {
+        player.pausedTarget = seconds;
+        if (legacyPauseFrame && Math.abs(video.currentTime - seconds) > 0.02) { player.framePending = seconds; }
+      }
+      video.currentTime = seconds;
+      player.lastPosition = seconds;
+    }
+
+    function stopFrameRefresh() {
+      player.framePending = null;
+      if (!player.frameRefresh) { return; }
+      window.clearTimeout(player.frameRefresh.limit);
+      player.frameRefresh = null;
+      video.pause();
+      video.muted = !!current.track.mute;
+    }
+    player.stopFrameRefresh = stopFrameRefresh;
+
+    function refreshPausedFrame() {
+      if (typeof player.framePending !== 'number' || player.wantsPlay || document.hidden ||
+          Math.abs(video.currentTime - player.framePending) > 0.35) { return; }
+      var refresh = { target:player.framePending, limit:window.setTimeout(stopFrameRefresh, 700) };
+      player.framePending = null;
+      player.frameRefresh = refresh;
+      video.muted = true;
+      try {
+        var started = video.play();
+        if (started && typeof started['catch'] === 'function') {
+          started['catch'](function () { if (player.frameRefresh === refresh) { stopFrameRefresh(); } });
+        }
+      } catch (error) { stopFrameRefresh(); }
     }
     function previewSeek(position) {
       if (timeline.disabled || !isFinite(position)) { return; }
@@ -1653,10 +1709,11 @@
     }
     function updateTime() {
       var duration = isFinite(video.duration) ? video.duration : 0;
-      played.textContent = clock(video.currentTime) + (duration ? ' / ' + clock(duration) : '');
+      var shownPosition = !player.wantsPlay && typeof player.pausedTarget === 'number' ? player.pausedTarget : video.currentTime;
+      played.textContent = clock(shownPosition) + (duration ? ' / ' + clock(duration) : '');
       target.textContent = player.pending === null ? '' : 'Перейти к ' + clock(player.pending) + ' · OK';
       if (!timeline.disabled) {
-        var position = player.pending === null ? Math.floor(video.currentTime) : player.pending;
+        var position = player.pending === null ? shownPosition : player.pending;
         timeline.value = String(Math.floor(position));
         timeline.setAttribute('aria-valuetext', clock(position));
       }
@@ -1667,9 +1724,14 @@
       player.hideTimer = window.setTimeout(function () {
         if (valid() && !video.paused && player.ready && player.pending === null && document.activeElement !== timeline &&
             !choicePopup && !player.retrying && !player.problem) {
-          stage.className = 'stage controls-hidden';
+          hideControls();
         }
       }, 6500);
+    }
+    function hideControls() {
+      player.cancelSeek();
+      window.clearTimeout(player.hideTimer);
+      stage.className = 'stage controls-hidden';
     }
     function resume() {
       if (!valid() || video.readyState < 1) { return; }
@@ -1678,7 +1740,7 @@
       forward.disabled = rewind.disabled = timeline.disabled;
       timeline.max = String(timeline.disabled ? 0 : Math.floor(video.duration));
       if (player.resume > 0 && isFinite(video.duration) && video.duration > 1) {
-        try { video.currentTime = Math.max(0, Math.min(player.resume, video.duration - 0.5)); player.resume = 0; }
+        try { applyPosition(Math.max(0, Math.min(player.resume, video.duration - 0.5))); player.resume = 0; }
         catch (error) { return; }
       }
       updateTime();
@@ -1693,7 +1755,7 @@
       clearWait();
       player.problem = true;
       event.textContent = text;
-      if (lowerButton) { lowerButton.hidden = false; }
+      updateToggle();
       log('Плеер', phase + ' · ' + qualityLabel(qualityKey(current.source)));
       showControls();
     }
@@ -1701,7 +1763,7 @@
     function waitForVideo(phase) {
       if (player.waitTimer !== null || player.retrying || player.problem) { return; }
       player.waitTimer = window.setTimeout(function () {
-        if (valid()) { mediaProblem('Видео долго не отвечает. Нажмите «Перезапустить» или выберите другое качество.', 'Тайм-аут · ' + phase); }
+        if (valid()) { mediaProblem('Видео долго не отвечает. Нажмите ▶ для повтора или выберите другое качество.', 'Тайм-аут · ' + phase); }
       }, 20000);
     }
 
@@ -1709,7 +1771,7 @@
       clearWait();
       if (!player.retrying && !video.error) {
         player.problem = false;
-        if (lowerButton) { lowerButton.hidden = true; }
+        updateToggle();
         event.textContent = '';
       }
     }
@@ -1730,7 +1792,18 @@
     });
     video.addEventListener('playing', function () {
       if (!valid()) { return; }
-      buffered(); toggle.textContent = 'Пауза'; showControls(); log('Плеер', 'Воспроизведение идёт');
+      if (player.frameRefresh) {
+        var refresh = player.frameRefresh;
+        // `playing` can precede the first frame produced by the legacy TV decoder.
+        var waitForFrame = function () {
+          if (player.frameRefresh !== refresh) { return; }
+          if (!video.seeking && video.currentTime >= refresh.target + 0.05) { stopFrameRefresh(); }
+          else { window.requestAnimationFrame(waitForFrame); }
+        };
+        window.requestAnimationFrame(waitForFrame);
+        return;
+      }
+      buffered(); updateToggle(); showControls(); log('Плеер', 'Воспроизведение идёт');
     });
     video.addEventListener('waiting', function () {
       if (valid() && player.wantsPlay) {
@@ -1745,11 +1818,12 @@
     video.addEventListener('seeked', function () {
       if (!valid()) { return; }
       if (!player.wantsPlay || video.readyState >= 3) { buffered(); }
+      refreshPausedFrame();
       updateTime();
       savePosition(player, false);
     });
     video.addEventListener('pause', function () {
-      if (valid()) { toggle.textContent = 'Смотреть'; showControls(); savePosition(player, false); }
+      if (valid()) { updateToggle(); savePosition(player, false); }
     });
     video.addEventListener('timeupdate', function () {
       if (!valid()) { return; }
@@ -1760,20 +1834,21 @@
     video.addEventListener('ended', function () {
       if (!valid()) { return; }
       clearWait();
+      stopFrameRefresh();
       player.ended = true;
       savePosition(player, true);
       event.textContent = 'Просмотр завершён.';
-      toggle.textContent = 'Смотреть сначала';
+      updateToggle();
       if (!choicePopup) { ensureFocus(next ? 'next-episode' : 'toggle'); }
       showControls();
     });
     video.addEventListener('error', function () {
       if (!valid()) { return; }
+      stopFrameRefresh();
       var code = video.error ? video.error.code : 0;
       var reason = { 1: 'Загрузка прервана.', 2: 'Сетевой сбой при загрузке видео.', 3: 'Телевизор не смог декодировать видео.',
         4: 'Источник недоступен или его формат не поддерживается.' }[code] || 'Видео не открылось.';
-      toggle.textContent = 'Повторить';
-      if (!player.retrying) { mediaProblem(reason + ' Нажмите «Перезапустить» или выберите другое качество.', 'Ошибка медиа ' + code); }
+      if (!player.retrying) { mediaProblem(reason + ' Нажмите ▶ для повтора или выберите другое качество.', 'Ошибка медиа ' + code); }
     });
     video.src = current.source.url;
     waitForVideo('загрузка');
@@ -1797,6 +1872,7 @@
     if (!player) { return; }
     savePosition(player, player.ended);
     activePlayer = null;
+    player.stopFrameRefresh();
     window.clearTimeout(player.hideTimer); window.clearTimeout(player.waitTimer);
     player.video.pause(); player.video.removeAttribute('src'); player.video.load();
   }
@@ -1833,8 +1909,9 @@
       return;
     }
     if (activePlayer && (key === 13 || key >= 37 && key <= 40) && activePlayer.stage.className.indexOf('controls-hidden') !== -1) {
-      event.preventDefault(); activePlayer.showControls(); return;
+      event.preventDefault(); if (!event.repeat) { activePlayer.showControls(); } return;
     }
+    if (activePlayer && activePlayer.verticalKey(key, node, event.repeat)) { event.preventDefault(); return; }
     if (select && (key === 13 || key === 32 || (key === 40 && event.altKey))) {
       event.preventDefault();
       if (!event.repeat) { openChoices(node, node.choiceLabel); }
