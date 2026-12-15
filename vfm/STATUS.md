@@ -4,11 +4,14 @@
 
 - ID текущего задания: `VFM-20261215-PLAN-BADGES-028`
 - Версия: 0.1.28
-- Статус: **PUBLISHING**
-- Последнее обновление: 2026-12-15 22:32 (Киев)
+- Статус: **READY_FOR_QA**
+- Готовность задания: 100%
+- Последнее обновление: 2026-12-15 22:34 (Киев)
 - Рядом с ником в правом верхнем углу VFM показывает красный значок PRO и зелёный PRO+. Цвета сверены со значками и стилями Filmix. [Красный значок Filmix](https://filmix.gg/templates/Filmix/media/img/svg/pro_icon.svg) · [Зелёный значок Filmix](https://filmix.gg/templates/Filmix/media/img/svg/proplus_icon.svg)
 - Прошли 64 теста Node и 21 сценарий Edge, включая оба цвета и размещение при длинном нике. Сетевой сценарий Edge пропущен. Распакованный IPK проверен в Chromium 38, пакет установлен и запущен на LG.
+- На LG с сохранённым сеансом подтверждён зелёный PRO+ справа от ника. Красный PRO проверен в Edge с подменой ответа профиля.
 - IPK: 2 275 148 байт. SHA-256 `a36dff9d6db25638c054d6b3e25962097190e9695d3313860e4d7a0552f5b785`.
+- Сборка `6c4fb65` опубликована. Каталог, манифест, IPK, описание и иконки вернули HTTP 200. Относительные ссылки корректны. SHA-256 скачанного IPK совпал. [Каталог Homebrew](https://platinumax.github.io/vfm/apps.json) · [IPK 0.1.28](https://platinumax.github.io/vfm/releases/io.github.platinumax.vfm_0.1.28_all.ipk) · [GitHub Actions](https://github.com/Platinumax/Platinumax.github.io/actions/runs/49640735092)
 
 ## VFM 0.1.27
 
