@@ -122,6 +122,9 @@ h2 { font-size: 22px; letter-spacing: -.015em; }
 .overlay { position: absolute; right: 0; bottom: 0; left: 0; padding: 42px 5.2% 24px; background: rgba(9,9,14,.96); background: linear-gradient(transparent, rgba(9,9,14,.97) 39%); }
 .overlay .row { margin-top: 8px; }
 .overlay h1 { font-size: 31px; }
+.player-preferences .filter-field { min-width: 118px; max-width: 235px; margin: 0 15px 4px 0; }
+.player-preferences .field { width: 100%; }
+.player-actions .button { margin-bottom: 4px; }
 .timeline { -webkit-appearance: none; display: block; width: 100%; height: 26px; margin: 8px 0 4px; padding: 0; background: transparent; cursor: pointer; }
 .timeline::-webkit-slider-runnable-track { height: 6px; background: #8a818b; border-radius: 3px; }
 .timeline::-webkit-slider-thumb { -webkit-appearance: none; width: 17px; height: 17px; margin-top: -5px; border: 1px solid #171312; border-radius: 50%; background: #ffd29c; }

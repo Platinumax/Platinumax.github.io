@@ -211,6 +211,53 @@ test('mock catalog, ordinary remote navigation, sign-in errors, live media eleme
   assert.deepEqual(errors, []);
 });
 
+test('one-second remote seek, quality and voice changes preserve a paused frame', { timeout: 23000 }, async t => {
+  const page = await browserPage(t);
+  await page.route('https://**/*', route => route.abort());
+  const byKey = name => page.locator(`[data-key="${name}"]`);
+  const media = page.locator('video');
+  await page.goto(index);
+  await byKey('nav-diagnostics').click();
+  await byKey('test-player').click();
+  await byKey('item-100000001').click();
+  await byKey('watch').click();
+  await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0);
+  await key(page, 19);
+  await media.evaluate(video => new Promise(resolve => {
+    video.addEventListener('seeked', resolve, { once:true });
+    video.currentTime = 6;
+  }));
+  await byKey('seek-step').focus();
+  await key(page, 13);
+  await key(page, 38);
+  await key(page, 38);
+  await key(page, 13);
+  assert.equal(await byKey('seek-step').inputValue(), '1');
+  assert.equal(await byKey('forward').textContent(), '+1 сек');
+  await byKey('timeline').focus();
+  await key(page, 39);
+  assert.equal(await media.evaluate(video => video.currentTime), 6);
+  await key(page, 461);
+  assert.equal(await page.locator('.seek-position').textContent(), '');
+  await key(page, 39);
+  await key(page, 13);
+  await page.waitForFunction(() => { const video = document.querySelector('video'); return video.paused && !video.seeking && Math.abs(video.currentTime - 7) < 0.15; });
+  await byKey('hide-player-controls').click();
+  assert.equal(await page.locator('.stage.controls-hidden').count(), 1);
+  await key(page, 13);
+  assert.equal(await page.locator('.stage.controls-hidden').count(), 0);
+  assert.equal(await media.evaluate(video => video.paused), true);
+  await byKey('player-quality').selectOption('240');
+  await page.waitForFunction(() => { const video = document.querySelector('video'); return video.paused && !video.seeking && /test-240\.mp4$/.test(video.src) && Math.abs(video.currentTime - 7) < 0.15; });
+  await byKey('player-voice').selectOption('0');
+  await byKey('player-voice').selectOption('1');
+  await page.waitForFunction(() => { const video = document.querySelector('video'); return video.paused && video.muted && !video.seeking && Math.abs(video.currentTime - 7) < 0.15; });
+  await byKey('retry-video').click();
+  await page.waitForFunction(() => { const video = document.querySelector('video'); return video.paused && !video.seeking && Math.abs(video.currentTime - 7) < 0.15; });
+  await page.reload();
+  assert.equal(await page.evaluate(() => localStorage.getItem('vfm.seekStep')), '1');
+});
+
 test('keyboard Enter confirms each account field, while only the button sends one sign-in', { timeout: 25000 }, async t => {
   const page = await browserPage(t);
   const transactions = [];
@@ -563,6 +610,7 @@ test('website 1080p and Ultra+ remain separately selectable in playback', { time
   const page = await browserPage(t);
   await page.route('https://**/*', route => route.abort());
   await page.addInitScript(() => {
+    window.playerSourceReads = 0;
     window.PalmServiceBridge = function () {};
     window.PalmServiceBridge.prototype.call = function (path) {
       const method = path.split('/').pop();
@@ -570,7 +618,7 @@ test('website 1080p and Ultra+ remain separately selectable in playback', { time
       if (method === 'profile') response.profile = { name: 'fixture', plan: 'pro_plus' };
       if (method === 'catalog') response.cards = '<article class="shortstory" data-id="6423"><h2 class="name"><a href="https://filmix.gg/film/triller/6423-fixture.html">Престиж</a></h2></article>';
       if (method === 'videos') response.tracks = [{ season: 0, episode: 0, voice: 'Дубляж', sources: [
-        { quality: 1080, variant: '1080-ultra', url: 'https://media.example/ultra.mp4' },
+        { quality: 1080, variant: '1080-ultra', url: 'https://media.example/ultra-' + (++window.playerSourceReads) + '.mp4' },
         { quality: 1080, url: 'https://media.example/normal.mp4' },
         { quality: 720, url: 'https://media.example/720.mp4' }
       ] }];
@@ -586,7 +634,10 @@ test('website 1080p and Ultra+ remain separately selectable in playback', { time
   await byKey('quality-0').click();
   await byKey('watch').click();
   assert.match(await page.locator('.overlay').textContent(), /Дубляж · 1080p Ultra\+/);
-  assert.equal(await page.locator('video').getAttribute('src'), 'https://media.example/ultra.mp4');
+  assert.equal(await page.locator('video').getAttribute('src'), 'https://media.example/ultra-1.mp4');
+  await byKey('retry-video').click();
+  await page.waitForFunction(() => document.querySelector('video')?.src === 'https://media.example/ultra-2.mp4');
+  assert.match(await page.locator('.overlay').textContent(), /Дубляж · 1080p Ultra\+/);
   await byKey('back-from-video').click();
   await byKey('quality-1').click();
   await byKey('watch').click();
