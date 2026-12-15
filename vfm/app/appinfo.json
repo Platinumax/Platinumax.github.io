@@ -1,11 +1,11 @@
 {
   "id": "io.github.platinumax.vfm",
-  "version": "0.1.25",
+  "version": "0.1.26",
   "vendor": "Platinumax",
   "type": "web",
   "main": "index.html",
   "title": "VFM",
-  "appDescription": "Vlas Filmix для LG webOS",
+  "appDescription": "Стандартный клиент сайта Filmix для телевизоров LG с webOS.",
   "icon": "assets/icon.png",
   "largeIcon": "assets/icon-large.png",
   "resolution": "1280x720",

@@ -25,6 +25,11 @@
   var choicePopup = null;
   var seekSteps = [1, 5, 10, 30, 60];
   var seekStep = storage.get('seekStep', 10);
+  var timelineHoldSteps = [60, 120, 240, 420];
+  var timelineHoldDelay = 350;
+  var timelineHoldInterval = 250;
+  var timerNow = window.performance && typeof window.performance.now === 'function' ?
+    function () { return window.performance.now(); } : Date.now;
   var legacyPauseFrame = /Chrome\/38\./.test(window.navigator.userAgent) && /Web[O0]S|WebAppManager/i.test(window.navigator.userAgent);
   if (seekSteps.indexOf(seekStep) === -1) { seekStep = 10; }
 
@@ -1504,6 +1509,7 @@
     var player = { video: video, view: current, stage: stage, lastSaved: -1, ready: false, resume: current.start,
       ended: false, pending: null, timeline: timeline, wantsPlay: !current.paused, retrying: false, problem: false, waitTimer: null,
       lastPosition: current.start || 0 };
+    var timelineHold = null;
     activePlayer = player;
     updateToggle();
     var stepField = selectField(skips, 'seek-step', 'Шаг перемотки', seekSteps.map(function (step) {
@@ -1569,24 +1575,48 @@
     };
     player.step = function (direction) { seek(direction * seekStep); };
     player.timelineKey = function (key) {
-      if (player.heldSeekKey !== key) { player.heldSeekKey = key; player.heldSeekCount = 0; }
-      player.heldSeekCount += 1;
-      var step = player.heldSeekCount <= 3 ? 15 : player.heldSeekCount <= 6 ? 30 : 60;
-      previewSeek((player.pending === null ? position() : player.pending) + (key === 37 ? -step : step));
+      if (timeline.disabled || (timelineHold && timelineHold.key === key)) { return; }
+      stopTimelineHold();
+      var direction = key === 37 ? -1 : 1;
+      var hold = { key: key, target: player.pending === null ? position() : player.pending, tick: 0,
+        nextAt: timerNow() + timelineHoldDelay };
+      timelineHold = hold;
+      previewSeek(hold.target + direction * 15);
+      function advance() {
+        if (!valid() || timelineHold !== hold || timeline.disabled) { return; }
+        var now = timerNow();
+        var before = hold.tick;
+        while (now >= hold.nextAt) {
+          var stage = Math.min(timelineHoldSteps.length - 1, Math.floor(hold.tick / 3));
+          hold.target = bounded(hold.target + direction * timelineHoldSteps[stage]);
+          hold.tick += 1;
+          hold.nextAt += timelineHoldInterval;
+          if (hold.target <= 0 || hold.target >= video.duration - 0.1) { break; }
+        }
+        if (hold.tick !== before) { previewSeek(hold.target); }
+        if (hold.target > 0 && hold.target < video.duration - 0.1) {
+          hold.timer = window.setTimeout(advance, Math.max(0, Math.ceil(hold.nextAt - timerNow())));
+        }
+      }
+      hold.timer = window.setTimeout(advance, Math.max(0, Math.ceil(hold.nextAt - timerNow())));
     };
+    player.stopTimelineHold = stopTimelineHold;
     player.releaseTimelineKey = function (key) {
-      if (player.heldSeekKey !== key) { return false; }
-      player.heldSeekKey = null;
+      if (!timelineHold || timelineHold.key !== key) { return false; }
+      stopTimelineHold();
       if (player.pending !== null) { seekTo(player.pending); }
       return true;
     };
     player.cancelSeek = function () {
-      player.heldSeekKey = null;
+      stopTimelineHold();
       if (player.pending === null) { return false; }
       player.pending = null;
       updateTime(); showControls();
       return true;
     };
+    function stopTimelineHold() {
+      if (timelineHold) { window.clearTimeout(timelineHold.timer); timelineHold = null; }
+    }
 
     function updateSeekLabels() {
       rewindLabel.textContent = '−' + seekStep;
@@ -1670,6 +1700,7 @@
     function bounded(position) { return Math.max(0, Math.min(video.duration - 0.1, position)); }
     function seekTo(position) {
       if (!player.ready || timeline.disabled) { return; }
+      stopTimelineHold();
       player.pending = null;
       try { applyPosition(bounded(position)); player.ended = false; }
       catch (error) { mediaProblem('Перемотка недоступна для этого потока.', 'перемотка'); }
@@ -1784,7 +1815,7 @@
       }
     }
 
-    timeline.addEventListener('input', function () { previewSeek(Number(timeline.value)); });
+    timeline.addEventListener('input', function () { stopTimelineHold(); previewSeek(Number(timeline.value)); });
     timeline.addEventListener('change', function () { seekTo(Number(timeline.value)); });
     timeline.addEventListener('blur', function () { if (valid()) { player.cancelSeek(); showControls(); } });
     forward.disabled = rewind.disabled = true;
@@ -1880,6 +1911,7 @@
     if (!player) { return; }
     savePosition(player, player.ended);
     activePlayer = null;
+    player.stopTimelineHold();
     player.stopFrameRefresh();
     window.clearTimeout(player.hideTimer); window.clearTimeout(player.waitTimer);
     player.video.pause(); player.video.removeAttribute('src'); player.video.load();
@@ -1957,6 +1989,7 @@
   document.addEventListener('keyup', function (event) {
     if (activePlayer && activePlayer.releaseTimelineKey(event.keyCode || event.which)) { event.preventDefault(); }
   });
+  window.addEventListener('blur', function () { if (activePlayer) { activePlayer.cancelSeek(); } });
 
   window.addEventListener('pagehide', function () { if (activePlayer) { savePosition(activePlayer, activePlayer.ended); } });
   document.addEventListener('visibilitychange', function () {

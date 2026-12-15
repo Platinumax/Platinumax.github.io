@@ -214,6 +214,8 @@ test('mock catalog, ordinary remote navigation, sign-in errors, live media eleme
 
 test('accelerated timeline commits on release and one-second buttons preserve paused playback', { timeout: 23000 }, async t => {
   const page = await browserPage(t);
+  const startTime = new Date('2026-12-15T17:00:00Z');
+  await page.clock.install({time:startTime});
   await page.route('https://**/*', route => route.abort());
   const byKey = name => page.locator(`[data-key="${name}"]`);
   const media = page.locator('video');
@@ -238,18 +240,27 @@ test('accelerated timeline commits on release and one-second buttons preserve pa
   assert.equal(await byKey('forward').getAttribute('aria-label'), 'Вперёд на 1 сек');
   await byKey('timeline').focus();
   await media.evaluate(video => {
-    Object.defineProperty(video, 'duration', {value:600, configurable:true});
+    Object.defineProperty(video, 'duration', {value:6000, configurable:true});
     video.dispatchEvent(new Event('durationchange'));
   });
-  for (const target of ['0:21','0:36','0:51','1:21','1:51','2:21','3:21','4:21']) {
-    await key(page, 39);
+  await page.clock.pauseAt(new Date(startTime.getTime() + 60000));
+  await key(page, 39);
+  await key(page, 39);
+  await page.clock.runFor(349);
+  assert.equal(await page.locator('.seek-position').textContent(), 'Перейти к 0:21');
+  await page.clock.runFor(1);
+  assert.equal(await page.locator('.seek-position').textContent(), 'Перейти к 1:06');
+  for (const target of ['2:06','3:06','5:06','7:06','9:06','13:06','17:06','21:06','28:06','35:06','42:06']) {
+    await page.clock.runFor(250);
     assert.equal(await page.locator('.seek-position').textContent(), 'Перейти к ' + target);
   }
   assert.equal(await media.evaluate(video => video.currentTime), 6);
   await key(page, 461);
+  await page.clock.runFor(500);
   assert.equal(await page.locator('.seek-position').textContent(), '');
   await key(page, 39, 'keyup');
   await media.evaluate(video => { delete video.duration; video.dispatchEvent(new Event('durationchange')); });
+  await page.clock.resume();
   await key(page, 39);
   await key(page, 39, 'keyup');
   await page.waitForFunction(() => { const video = document.querySelector('video'); return video.paused && !video.seeking && Math.abs(video.currentTime - 21) < 0.15; });

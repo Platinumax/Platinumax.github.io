@@ -35,7 +35,7 @@ const manifest = {
 const index = {
   paging: { page: 1, count: 1, maxPage: 1, itemsTotal: 1 },
   packages: [{ id: info.id, title: info.title, category: 'multimedia', iconUri,
-    shortDescription: 'Каталог Filmix и плеер для LG webOS. Экспериментальная версия.',
+    shortDescription: info.appDescription,
     fullDescriptionUrl: 'description.html', manifest }]
 };
 function json(file, data) { writeFileSync(path.join(root, file), `${JSON.stringify(data, null, 2)}\n`); }
