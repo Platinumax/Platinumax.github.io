@@ -212,6 +212,95 @@ test('mock catalog, ordinary remote navigation, sign-in errors, live media eleme
   assert.deepEqual(errors, []);
 });
 
+test('episode autoplay can be cancelled, then advances to the next season at the selected quality', { timeout: 28000 }, async t => {
+  const page = await browserPage(t);
+  await page.clock.install();
+  await page.route('https://**/*', route => route.abort());
+  const byKey = name => page.locator(`[data-key="${name}"]`);
+  const media = page.locator('video');
+  await page.goto(index);
+  await byKey('nav-diagnostics').click();
+  await byKey('test-player').click();
+  await byKey('item-100000002').click();
+  await byKey('episode-1').click();
+  await byKey('quality-1').click();
+  await byKey('watch').click();
+  const expire = async () => {
+    await page.waitForFunction(() => document.querySelector('video')?.readyState >= 3);
+    await media.evaluate(video => { video.currentTime = video.duration - 0.15; });
+    await page.waitForFunction(() => document.querySelector('video')?.ended);
+    await page.getByText('Отменить автопереход').waitFor();
+  };
+  await expire();
+  assert.match(await page.locator('.player-status').textContent(), /Следующая серия через [78] сек/);
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-key')), 'next-episode');
+  await page.keyboard.press('Enter');
+  await page.clock.fastForward(9000);
+  assert.match(await page.locator('.player-episode').textContent(), /Сезон 1 · серия 2/);
+  assert.equal(await byKey('next-episode').textContent(), 'Следующая серия');
+  await byKey('toggle').click();
+  await expire();
+  await page.clock.fastForward(9000);
+  assert.match(await page.locator('.player-episode').textContent(), /Сезон 2 · серия 1/);
+  assert.equal(await byKey('player-quality').inputValue(), '240');
+  await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0);
+  await expire();
+  await key(page, 461);
+  await page.clock.fastForward(9000);
+  assert.equal(await media.count(), 0);
+  await byKey('nav-history').click();
+  assert.match(await page.locator('#screen').textContent(), /Просмотрено/);
+});
+
+test('Filmix collections support shelves, separate rankings, pagination and navigation back', { timeout: 25000 }, async t => {
+  const page = await browserPage(t);
+  await page.route('https://**/*', route => route.abort());
+  await page.addInitScript(() => {
+    window.collectionReads = [];
+    window.PalmServiceBridge = function () {};
+    window.PalmServiceBridge.prototype.call = function (path, raw) {
+      const data = JSON.parse(raw);
+      const catalog = path.endsWith('/catalog');
+      const series = data.collection === 'series';
+      const id = data.collection === 'playlist' ? 955 : series ? 957 : data.page === 2 ? 956 : 954;
+      const article = (id, section) => `<article class="shortstory" data-id="${id}"><h2 class="name"><a href="/${section}/drama/${id}-fixture.html">Карточка ${id}</a></h2></article>`;
+      const playlist = (id, host) => `<article class="line shortstory pl" data-pl-id="${id}"><h3 class="name"><a href="https://${host}/playlist/${id}-fixture">Подборка ${id}</a></h3><div class="count">14 видео</div></article>`;
+      const response = { returnValue:true, ok:true, site:'filmix.gg', cards:article(id, series ? 'seria' : 'film'), navigation:'' };
+      if (catalog && data.collection) window.collectionReads.push([data.collection, data.page, data.playlist || null]);
+      if (data.collection === 'popular') response.cards = playlist(40, 'filmix.gg') + playlist(41, 'example.net');
+      if (data.collection === 'films' && data.page === 1) {
+        response.navigation = '<div class="navigation"><a class="next" href="https://filmix.gg/top250/page/2/"></a></div>';
+      }
+      setTimeout(() => this.onservicecallback?.(JSON.stringify(response)), 25);
+    };
+  });
+  const byKey = name => page.locator(`[data-key="${name}"]`);
+  const focus = () => page.evaluate(() => document.activeElement.getAttribute('data-key'));
+  await page.goto(index);
+  await byKey('collections').focus();
+  await page.keyboard.press('Enter');
+  await byKey('playlist-40').waitFor();
+  assert.equal(await byKey('playlist-41').count(), 0);
+  await byKey('playlist-40').focus();
+  await page.keyboard.press('Enter');
+  await byKey('item-955').waitFor();
+  await key(page, 461);
+  assert.equal(await focus(), 'playlist-40');
+  await byKey('collection-films').click();
+  await byKey('item-954').waitFor();
+  await byKey('collection-next').click();
+  await byKey('item-956').waitFor();
+  await byKey('collection-previous').waitFor();
+  assert.equal(await byKey('collection-next').count(), 0);
+  await byKey('collection-series').click();
+  assert.match(await byKey('item-957').innerText(), /Сериал/);
+  await key(page, 461);
+  assert.equal(await focus(), 'collections');
+  assert.deepEqual(await page.evaluate(() => window.collectionReads), [
+    ['popular', 1, null], ['playlist', 1, '/playlist/40-fixture'], ['films', 1, null], ['films', 2, null], ['series', 1, null]
+  ]);
+});
+
 test('accelerated timeline commits on release and one-second buttons preserve paused playback', { timeout: 23000 }, async t => {
   const page = await browserPage(t);
   const startTime = new Date('2026-12-15T17:00:00Z');

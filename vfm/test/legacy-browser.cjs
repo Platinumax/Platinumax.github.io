@@ -210,6 +210,12 @@ async function main() {
         if (method === 'catalog') {
           window.legacyCatalogue = JSON.parse(raw);
           reply = { returnValue:true, ok:true, cards:card(501,2024,300)+card(502,2024,250)+card(503,2025,350), navigation:'' };
+          if (window.legacyCatalogue.collection === 'popular') {
+            reply.cards = '<article class="shortstory pl" data-pl-id="40"><h3 class="name"><a href="/playlist/40-fixture">Подборка Filmix</a></h3><div class="count">14 видео</div></article>';
+          }
+          if (window.legacyCatalogue.collection === 'films' && window.legacyCatalogue.page === 1) {
+            reply.navigation = '<div class="navigation"><a href="/top250/page/2/">2</a></div>';
+          }
         }
         if (method === 'trace') {
           reply = { returnValue:true, ok:true, entries:[{ at:Date.now(), ms:65, method:'POST', url:'https://filmix.gg/engine/ajax/user_auth.php', status:200,
@@ -239,6 +245,17 @@ async function main() {
     await until('document.querySelector(".trace-details").textContent.indexOf("AUTHORIZED") !== -1');
     assert(await evaluate('/HTTP 200[\\s\\S]*POST https:\\/\\/filmix\\.gg[\\s\\S]*login_password=\\[скрыто\\]/.test(document.querySelector(".trace-details").textContent)'));
     console.log('PASS login and plan, year plus strict rating threshold, and sanitized request log in Chromium 38 with a mocked native service');
+    await evaluate('document.querySelector("[data-key=nav-catalog]").click(); document.querySelector("[data-key=collections]").click();');
+    await until('!!document.querySelector("[data-key=playlist-40]")');
+    await evaluate('document.querySelector("[data-key=playlist-40]").focus(); document.activeElement.click()');
+    await until('!!document.querySelector("[data-key=item-501]") && window.legacyCatalogue.playlist === "/playlist/40-fixture"');
+    await evaluate(send(461));
+    assert.equal(await evaluate('document.activeElement.getAttribute("data-key")'), 'playlist-40');
+    await evaluate('document.querySelector("[data-key=collection-films]").click()');
+    await until('!!document.querySelector("[data-key=collection-next]")');
+    await evaluate('document.querySelector("[data-key=collection-next]").click()');
+    await until('!!document.querySelector("[data-key=collection-previous]") && window.legacyCatalogue.page === 2');
+    console.log('PASS collection list, film cards, ranked pages and focus restoration in Chromium 38 with a mocked native service');
 
     const noScript = fixture('no-script', { change: html => html.replace(/<script id="vfm-bootstrap">[\s\S]*?<\/script>/, '') });
     await open(noScript);

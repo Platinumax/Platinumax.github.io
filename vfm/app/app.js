@@ -179,7 +179,7 @@
     var nav = el('nav', 'nav', null, topbar);
     [['catalog', 'Каталог'], ['search', 'Поиск'], ['history', 'История'], ['diagnostics', 'Диагностика'],
       ['account', '']].forEach(function (item) {
-      var style = view.name === item[0] ? 'active' : '';
+      var style = view.name === item[0] || item[0] === 'catalog' && view.name === 'collections' ? 'active' : '';
       if (item[0] === 'account') { style += ' account'; }
       button(nav, 'nav-' + item[0], item[1], function () { tab(item[0]); }, style || 'nav-item');
     });
@@ -212,6 +212,7 @@
     shell.className = view.name === 'player' ? 'player' : '';
     renderChrome();
     if (view.name === 'catalog' || view.name === 'search') { showCatalog(); }
+    if (view.name === 'collections') { showCollections(); }
     if (view.name === 'details') { showDetails(); }
     if (view.name === 'history') { showHistory(); }
     if (view.name === 'diagnostics') { showDiagnostics(); }
@@ -221,7 +222,8 @@
     if (view.name === 'sites') { showSites(); }
     if (view.name === 'player') { showPlayer(); }
     if (view.name === 'exit') { showExit(); }
-    if (!choicePopup) { ensureFocus(key || (view.name === 'catalog' ? 'cat-all' : view.name === 'player' ? 'toggle' : '')); }
+    if (!choicePopup) { ensureFocus(key || (view.name === 'catalog' ? 'cat-all' : view.name === 'player' ? 'toggle' :
+      view.name === 'collections' ? 'collection-' + (view.kind === 'playlist' ? 'back' : view.kind) : '')); }
   }
 
   function catalogLoad(page, replace, start) {
@@ -391,6 +393,9 @@
         }, 'chip' + (current.genre === genre.id ? ' active' : ''));
       });
     }
+    if (!isSearch && api.collection) {
+      button(filter, 'collections', 'Подборки', function () { enter({ name: 'collections', kind: 'popular', page: 1 }); }, 'chip');
+    }
     if (current.filtersOpen && api.supportsSite) { showCatalogFilters(current, isSearch); }
     var applied = [current.yearFrom || current.yearTo ? (current.yearFrom === current.yearTo ? 'Год ' + current.yearFrom :
       'Годы ' + (current.yearFrom || '…') + '–' + (current.yearTo || '…')) : '',
@@ -425,6 +430,71 @@
         full ? 'Следующие страницы' : 'Загрузить ещё', function () {
         catalogNext(full);
       });
+    }
+  }
+
+  function showCollections() {
+    var current = view;
+    title(current.playlist ? current.playlist.title : 'Что посмотреть');
+    var tabs = el('div', 'chips', null, screen);
+    if (current.playlist) { button(tabs, 'collection-back', 'Все подборки', back, 'chip'); }
+    else {
+      [['popular', 'Популярные подборки'], ['films', 'Топ 250 · Фильмы'], ['series', 'Топ 250 · Сериалы']].forEach(function (entry) {
+        button(tabs, 'collection-' + entry[0], entry[1], function () {
+          if (current.kind === entry[0]) { return; }
+          current.kind = entry[0];
+          load(1, 'collection-' + current.kind);
+        }, 'chip' + (entry[0] === current.kind ? ' active' : ''));
+      });
+    }
+
+    function load(page, key) {
+      if (view !== current) { return; }
+      var request = (current.request || 0) + 1;
+      current.request = request;
+      current.page = page;
+      current.loading = true;
+      current.error = null;
+      current.result = null;
+      shell.scrollTop = 0;
+      render(key);
+      api.collection({ collection: current.kind, page: page, playlist: current.playlist && current.playlist.route }, function (error, result) {
+        if (request !== current.request) { return; }
+        current.loading = false;
+        current.error = error;
+        current.result = result;
+        if (view === current) { render(focusKey()); }
+      });
+    }
+
+    if (!current.loading && !current.result && !current.error) {
+      window.setTimeout(function () { if (!current.request) { load(current.page, focusKey()); } }, 0);
+    }
+    if (current.error) {
+      notice(screen, 'Не удалось открыть подборку. ' + message(current.error), true);
+      button(screen, 'collection-retry', 'Повторить', function () { load(current.page); });
+    } else if (!current.result) { notice(screen, 'Загрузка подборки…'); }
+    else if (current.kind === 'popular') {
+      var shelf = el('div', 'posters', null, screen);
+      current.result.items.forEach(function (item) {
+        var node = button(shelf, 'playlist-' + item.id, '', function () {
+          enter({ name: 'collections', kind: 'playlist', page: 1, playlist: item });
+        }, 'tile');
+        poster(item, node);
+        var text = el('div', 'tile-text', null, node);
+        el('b', '', item.title, text);
+        if (item.count) { el('span', '', item.count, text); }
+      });
+    } else {
+      renderTiles(current.result.items);
+      var row = el('div', 'row', null, screen);
+      if (current.page > 1) {
+        button(row, 'collection-previous', 'Предыдущая', function () { load(current.page - 1); });
+      }
+      el('span', 'caption', 'Страница ' + current.page, row);
+      if (current.result.next) {
+        button(row, 'collection-next', 'Следующая', function () { load(current.page + 1); });
+      }
     }
   }
 
@@ -625,6 +695,7 @@
     if (choicePopup || node.disabled) { return; }
     var options = Array.prototype.filter.call(node.options, function (option) { return !option.disabled; });
     if (!options.length) { return; }
+    if (activePlayer) { activePlayer.stopAutoplay(); }
     var backdrop = el('div', node.choiceAbove ? 'choice-backdrop choice-above' : 'choice-backdrop', null, document.body);
     var panel = el('section', 'choice-panel', null, backdrop);
     panel.setAttribute('role', 'dialog');
@@ -1490,6 +1561,7 @@
     event.setAttribute('role', 'status');
     var line = el('div', 'row player-line', null, overlay);
     var toggle = button(line, 'toggle', '', function () {
+      stopAutoplay();
       if (video.error || player.problem) { retrySource(); return; }
       if (player.wantsPlay && !player.ended && (!video.paused || !player.ready)) { player.pause(); return; }
       if (player.ended) { seekTo(0); player.ended = false; }
@@ -1510,6 +1582,7 @@
       ended: false, pending: null, timeline: timeline, wantsPlay: !current.paused, retrying: false, problem: false, waitTimer: null,
       lastPosition: current.start || 0 };
     var timelineHold = null;
+    var autoplayTimer = null;
     activePlayer = player;
     updateToggle();
     var stepField = selectField(skips, 'seek-step', 'Шаг перемотки', seekSteps.map(function (step) {
@@ -1529,11 +1602,14 @@
     });
     updateSeekLabels();
     var next = nextTrack(current.tracks, current.track);
+    var nextButton;
     if (next) {
-      button(row, 'next-episode', 'Следующая серия', function () {
-        replaceVideo(next, sameQuality(next, current.source) || lowerQuality(next, current.source) || next.sources[0], 0, 'toggle');
+      nextButton = button(row, 'next-episode', 'Следующая серия', function () {
+        if (autoplayTimer !== null) { stopAutoplay(); return; }
+        playNext();
       }, 'player-small player-next');
     }
+    player.stopAutoplay = stopAutoplay;
     var streams = el('div', 'player-options-right', null, row);
     var voices = core.list(current.tracks).filter(function (track) { return sameEpisode(track, current.track) && track.sources.length; });
     if (!voices.length) { voices = [current.track]; }
@@ -1555,6 +1631,7 @@
     });
     player.toggle = function () { toggle.click(); };
     player.pause = function () {
+      stopAutoplay();
       player.wantsPlay = false;
       stopFrameRefresh();
       video.pause();
@@ -1638,10 +1715,37 @@
       return video.currentTime || player.lastPosition;
     }
 
-    function replaceVideo(track, source, start, key, tracks) {
+    function playNext(automatic) {
+      if (player.ended) { player.wantsPlay = true; }
+      replaceVideo(next, sameQuality(next, current.source) || lowerQuality(next, current.source) || next.sources[0], 0, 'toggle',
+        null, automatic && !current.item.example);
+    }
+
+    function stopAutoplay() {
+      if (autoplayTimer === null) { return; }
+      window.clearTimeout(autoplayTimer);
+      autoplayTimer = null;
+      nextButton.textContent = 'Следующая серия';
+      event.textContent = 'Просмотр завершён.';
+    }
+
+    function startAutoplay() {
+      var deadline = timerNow() + 8000;
+      nextButton.textContent = 'Отменить автопереход';
+      function tick() {
+        if (!valid() || !player.ended || document.hidden || choicePopup) { stopAutoplay(); return; }
+        var remaining = Math.max(0, deadline - timerNow());
+        if (!remaining) { playNext(true); return; }
+        event.textContent = 'Следующая серия через ' + Math.ceil(remaining / 1000) + ' сек';
+        autoplayTimer = window.setTimeout(tick, remaining % 1000 || 1000);
+      }
+      tick();
+    }
+
+    function replaceVideo(track, source, start, key, tracks, refreshOnError) {
       stopPlayer();
       view = { name: 'player', item: current.item, tracks: tracks || current.tracks, track: track, source: source,
-        start: start, paused: !player.wantsPlay };
+        start: start, paused: !player.wantsPlay, refreshOnError: refreshOnError };
       var prior = stack.length && stack[stack.length - 1].view;
       if (prior && prior.name === 'details') {
         if (tracks) { prior.tracks = tracks; }
@@ -1676,6 +1780,13 @@
       }, current.item);
     }
 
+    function recoverNextSource() {
+      if (!current.refreshOnError || !player.wantsPlay) { return false; }
+      current.refreshOnError = false;
+      retrySource();
+      return true;
+    }
+
     function valid() { return player === activePlayer; }
     function requestPlay() {
       stopFrameRefresh();
@@ -1700,6 +1811,7 @@
     function bounded(position) { return Math.max(0, Math.min(video.duration - 0.1, position)); }
     function seekTo(position) {
       if (!player.ready || timeline.disabled) { return; }
+      stopAutoplay();
       stopTimelineHold();
       player.pending = null;
       try { applyPosition(bounded(position)); player.ended = false; }
@@ -1768,6 +1880,7 @@
       }, 6500);
     }
     function hideControls() {
+      stopAutoplay();
       player.cancelSeek();
       window.clearTimeout(player.hideTimer);
       stage.className = 'stage controls-hidden';
@@ -1802,7 +1915,9 @@
     function waitForVideo(phase) {
       if (player.waitTimer !== null || player.retrying || player.problem) { return; }
       player.waitTimer = window.setTimeout(function () {
-        if (valid()) { mediaProblem('Видео долго не отвечает. Нажмите ▶ для повтора или выберите другое качество.', 'Тайм-аут · ' + phase); }
+        if (valid() && !recoverNextSource()) {
+          mediaProblem('Видео долго не отвечает. Нажмите ▶ для повтора или выберите другое качество.', 'Тайм-аут · ' + phase);
+        }
       }, 20000);
     }
 
@@ -1811,7 +1926,7 @@
       if (!player.retrying && !video.error) {
         player.problem = false;
         updateToggle();
-        event.textContent = '';
+        if (!player.ended) { event.textContent = ''; }
       }
     }
 
@@ -1842,6 +1957,7 @@
         window.requestAnimationFrame(waitForFrame);
         return;
       }
+      current.refreshOnError = false;
       buffered(); updateToggle(); showControls(); log('Плеер', 'Воспроизведение идёт');
     });
     video.addEventListener('waiting', function () {
@@ -1871,13 +1987,15 @@
       if (video.currentTime >= 5 && Math.abs(video.currentTime - player.lastSaved) >= 5) { savePosition(player, false); }
     });
     video.addEventListener('ended', function () {
-      if (!valid()) { return; }
+      if (!valid() || player.ended) { return; }
       clearWait();
       stopFrameRefresh();
+      player.cancelSeek();
       player.ended = true;
       savePosition(player, true);
       event.textContent = 'Просмотр завершён.';
       updateToggle();
+      if (next && !choicePopup && !document.hidden) { startAutoplay(); }
       if (!choicePopup) { ensureFocus(next ? 'next-episode' : 'toggle'); }
       showControls();
     });
@@ -1885,6 +2003,7 @@
       if (!valid()) { return; }
       stopFrameRefresh();
       var code = video.error ? video.error.code : 0;
+      if ((code === 2 || code === 4) && recoverNextSource()) { return; }
       var reason = { 1: 'Загрузка прервана.', 2: 'Сетевой сбой при загрузке видео.', 3: 'Телевизор не смог декодировать видео.',
         4: 'Источник недоступен или его формат не поддерживается.' }[code] || 'Видео не открылось.';
       if (!player.retrying) { mediaProblem(reason + ' Нажмите ▶ для повтора или выберите другое качество.', 'Ошибка медиа ' + code); }
@@ -1911,6 +2030,7 @@
     if (!player) { return; }
     savePosition(player, player.ended);
     activePlayer = null;
+    player.stopAutoplay();
     player.stopTimelineHold();
     player.stopFrameRefresh();
     window.clearTimeout(player.hideTimer); window.clearTimeout(player.waitTimer);
@@ -1991,7 +2111,9 @@
   });
   window.addEventListener('blur', function () { if (activePlayer) { activePlayer.cancelSeek(); } });
 
-  window.addEventListener('pagehide', function () { if (activePlayer) { savePosition(activePlayer, activePlayer.ended); } });
+  window.addEventListener('pagehide', function () {
+    if (activePlayer) { activePlayer.stopAutoplay(); savePosition(activePlayer, activePlayer.ended); }
+  });
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) {
       if (voteScan !== null) { window.clearTimeout(voteScan); voteScan = null; }

@@ -182,6 +182,7 @@
       catalog: window.VFMSiteCatalog.create(call, mobile.catalog, storage, function () {
         return site || (settings.mode === 'manual' ? settings.manual : '');
       }),
+      collection: function (data, done) { window.VFMSiteCatalog.loadCollection(call, data, done); },
       facets: function (done) { call('facets', {}, done); },
       rate: function (card, direction, done) {
         if (siteState !== 'active' || !site) { done({ code: 'signin' }); return; }

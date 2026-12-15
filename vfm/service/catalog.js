@@ -91,8 +91,22 @@ function featured(html) {
   return cards.slice(0, 32).join('');
 }
 
+function collectionRoute(data) {
+  var page = data.page;
+  if (typeof page !== 'number' || page !== Math.floor(page) || page < 1 || page > 500) { return ''; }
+  if (data.collection === 'popular') { return page === 1 ? '/playlists/popular' : ''; }
+  var root;
+  if (data.collection === 'films') { root = '/top250'; }
+  if (data.collection === 'series') { root = '/top250s'; }
+  if (data.collection === 'playlist' && typeof data.playlist === 'string' &&
+      /^\/playlist\/[1-9]\d{0,8}-[a-z0-9][a-z0-9-]{0,119}$/.test(data.playlist)) { root = data.playlist; }
+  if (!root) { return ''; }
+  return page > 1 ? root + '/page/' + page + '/' : data.collection === 'playlist' ? root : root + '/';
+}
+
 function load(send, data, respond) {
-  var request = selection(data);
+  var route = data.collection && collectionRoute(data);
+  var request = data.collection ? route && { route: route } : selection(data);
   if (!request) { respond({ ok: false, code: 'catalog_options' }); return; }
   if (request.shortQuery) { respond({ ok: false, code: 'search_short' }); return; }
   var home = request.route === '/' && !request.fields && !data.yearFrom && !data.yearTo && !data.sort &&

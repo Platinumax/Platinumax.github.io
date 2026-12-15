@@ -48,6 +48,31 @@
     return !!item.votes && item.votes.signed > filters.scoreAbove;
   }
 
+  function parsePlaylists(batch) {
+    var site = hosts.normalize(batch.site) || 'filmix.gg';
+    var template = document.createElement('template');
+    template.innerHTML = batch.cards;
+    var items = [];
+    var seen = Object.create(null);
+    Array.prototype.forEach.call(template.content.querySelectorAll('article.pl[data-pl-id]'), function (article) {
+      var id = article.getAttribute('data-pl-id');
+      var link = article.querySelector('h3.name a[href]');
+      var title = link && link.textContent.trim().slice(0, 140);
+      var address = link && absolute(link.getAttribute('href'), site);
+      var match = /^https:\/\/([a-z0-9.-]+)(\/playlist\/([1-9]\d{0,8})-[a-z0-9][a-z0-9-]{0,119})$/.exec(address || '');
+      if (!title || !match || match[3] !== id || seen[id] ||
+          (match[1] !== site && hosts.builtIn.indexOf(match[1]) < 0)) { return; }
+      seen[id] = true;
+      var count = article.querySelector('.count');
+      var image = article.querySelector('img.poster');
+      var cover = image && absolute(image.getAttribute('src'), site) || '';
+      var coverHost = /^https:\/\/([a-z0-9.-]+)\/uploads\/playlists\/[^\s]+$/.exec(cover);
+      items.push({ id: id, title: title, route: match[2], count: count ? count.textContent.trim().slice(0, 30) : '',
+        poster: coverHost && (coverHost[1] === site || hosts.builtIn.indexOf(coverHost[1]) >= 0) ? cover : '' });
+    });
+    return items.length ? { items: items, next: false } : null;
+  }
+
   function parse(batch, page) {
     var site = hosts.normalize(batch.site) || 'filmix.gg';
     var template = document.createElement('template');
@@ -95,7 +120,7 @@
     });
     var next = Array.prototype.some.call(fragment.querySelectorAll('.navigation a'), function (anchor) {
       var href = anchor.getAttribute('href') || '';
-      var match = /\/pages\/(\d+)|[?&](?:cstart|search_start)=(\d+)/.exec(href);
+      var match = /\/pages?\/(\d+)|[?&](?:cstart|search_start)=(\d+)/.exec(href);
       return Number(match ? match[1] || match[2] : anchor.textContent.trim()) > page ||
         (anchor.getAttribute('rel') || '').toLowerCase() === 'next';
     });
@@ -236,5 +261,13 @@
     };
   }
 
-  window.VFMSiteCatalog = { create: create };
+  function loadCollection(call, data, done) {
+    call('catalog', data, function (error, batch) {
+      if (error) { done(error); return; }
+      var result = data.collection === 'popular' ? parsePlaylists(batch) : parse(batch, data.page);
+      done(result ? null : { code: 'response' }, result);
+    });
+  }
+
+  window.VFMSiteCatalog = { create: create, loadCollection: loadCollection };
 }(window, window.VFMCore));

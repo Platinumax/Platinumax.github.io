@@ -39,6 +39,30 @@ test('Website search gets title results and reads the website pagination callbac
   assert.doesNotMatch(response.cards, /<script>/);
 });
 
+test('Collection requests use the verified public routes and reject arbitrary links', async () => {
+  const cards = '<article class="line shortstory pl" data-pl-id="40"><h3 class="name">Подборка</h3></article>';
+  const checks = [
+    [{ collection: 'popular', page: 1 }, '/playlists/popular'],
+    [{ collection: 'films', page: 2 }, '/top250/page/2/'],
+    [{ collection: 'series', page: 1 }, '/top250s/'],
+    [{ collection: 'playlist', page: 2, playlist: '/playlist/40-luchshie-serialy-21-veka' }, '/playlist/40-luchshie-serialy-21-veka/page/2/']
+  ];
+  for (const [options, expected] of checks) {
+    const response = await new Promise(resolve => catalog.load((jar, route, fields, done) => {
+      assert.equal(route, expected);
+      assert.equal(fields, null);
+      done(null, 200, cards);
+    }, options, resolve));
+    assert.equal(response.cards, cards);
+  }
+  for (const options of [{ collection: 'popular', page: 2 }, { collection: 'films', page: '2' },
+    { collection: 'playlist', page: 1, playlist: 'https://example.net/playlist/40-name' },
+    { collection: 'playlist', page: 1, playlist: '/playlist/40-name/../other' }]) {
+    const response = await new Promise(resolve => catalog.load(() => assert.fail('Unexpected request'), options, resolve));
+    assert.equal(response.code, 'catalog_options');
+  }
+});
+
 test('An empty verified search can be displayed while an unrecognized page fails', async () => {
   const call = body => new Promise(resolve => catalog.load((jar, route, fields, done) =>
     done(null, 200, body), { query: 'query', page: 1 }, resolve));
