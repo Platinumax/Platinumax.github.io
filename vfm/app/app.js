@@ -189,7 +189,7 @@
     var state = api.account();
     account.title = '';
     if (state !== 'active') {
-      account.textContent = state === 'guest' ? 'Войти в Filmix' : 'Проверить сеанс';
+      account.textContent = state === 'guest' ? 'Войти в Filmix' : state === 'restoring' ? 'Проверяем сеанс…' : 'Проверить сеанс';
       return;
     }
     var profile = api.profile();
@@ -1218,13 +1218,13 @@
     title(state === 'guest' ? 'Вход в Filmix' : 'Личный кабинет');
     if (api.supportsSite) {
       var siteRow = el('div', 'row', null, screen);
-      el('span', 'caption', site ? 'Сайт · ' + site : 'Сайт Filmix пока недоступен', siteRow);
+      el('span', 'caption', site ? 'Сайт · ' + site : state === 'restoring' ? 'Выбираем адрес Filmix…' : 'Сайт Filmix пока недоступен', siteRow);
       button(siteRow, 'site-settings', 'Адрес сайта', function () { enter({ name: 'sites' }); }).disabled = !!current.waiting;
     }
     if (state !== 'guest' && current.notice) { notice(screen, current.notice, !!current.failed); }
     if (restoreError && !current.notice) {
-      notice(screen, state === 'guest' ? 'Срок сохранённого сеанса истёк. Войдите в Filmix снова.' :
-        'Сеанс сохранён. ' + message(restoreError), true);
+      notice(screen, restoreError.code === 'signin' && state === 'guest' ? 'Срок сохранённого сеанса истёк. Войдите в Filmix снова.' :
+        (state === 'saved' ? 'Сеанс сохранён. ' : '') + message(restoreError), true);
     }
     if (state !== 'guest') {
       if (state === 'active') {
@@ -1235,7 +1235,7 @@
           button(screen, 'check-session', 'Проверить сеанс', function () { restoreSession(true); });
         } else { notice(screen, 'Управление подпиской в VFM недоступно. Используйте сайт Filmix.'); }
         if (!api.remembered()) { notice(screen, 'Сеанс действует до закрытия VFM. Сохранить его для следующего запуска не удалось.'); }
-      } else if (state === 'restoring') { notice(screen, 'Проверяем сохранённый сеанс Filmix…'); }
+      } else if (state === 'restoring') { notice(screen, 'Проверяем сохранённый сеанс Filmix…'); return; }
       else { button(screen, 'recover-session', 'Восстановить сеанс', restoreSession, 'button primary'); }
       if (api.supportsSite && (!api.profile().website || state === 'saved') && state !== 'restoring') {
         button(screen, 'link-website', api.profile().website ? 'Войти заново' : 'Войти через сайт Filmix', function () {
@@ -1506,12 +1506,12 @@
       lastPosition: current.start || 0 };
     activePlayer = player;
     updateToggle();
-    var rewind = button(skips, 'rewind', '', function () { seek(-seekStep); }, 'player-small');
-    el('span', 'skip-icon skip-left', null, rewind).setAttribute('aria-hidden', 'true');
-    var rewindLabel = el('span', '', '', rewind);
     var stepField = selectField(skips, 'seek-step', 'Шаг перемотки', seekSteps.map(function (step) {
       return [String(step), step + ' сек'];
     }), String(seekStep), true);
+    var rewind = button(skips, 'rewind', '', function () { seek(-seekStep); }, 'player-small');
+    el('span', 'skip-icon skip-left', null, rewind).setAttribute('aria-hidden', 'true');
+    var rewindLabel = el('span', '', '', rewind);
     var forward = button(skips, 'forward', '', function () { seek(seekStep); }, 'player-small');
     var forwardLabel = el('span', '', '', forward);
     el('span', 'skip-icon', null, forward).setAttribute('aria-hidden', 'true');
@@ -1568,12 +1568,20 @@
       return true;
     };
     player.step = function (direction) { seek(direction * seekStep); };
-    player.timelineKey = function (key, repeat) {
-      if (key === 13) { if (player.pending !== null) { seekTo(player.pending); } return; }
-      var step = repeat && seekStep >= 5 ? Math.max(60, seekStep) : seekStep;
+    player.timelineKey = function (key) {
+      if (player.heldSeekKey !== key) { player.heldSeekKey = key; player.heldSeekCount = 0; }
+      player.heldSeekCount += 1;
+      var step = player.heldSeekCount <= 3 ? 15 : player.heldSeekCount <= 6 ? 30 : 60;
       previewSeek((player.pending === null ? position() : player.pending) + (key === 37 ? -step : step));
     };
+    player.releaseTimelineKey = function (key) {
+      if (player.heldSeekKey !== key) { return false; }
+      player.heldSeekKey = null;
+      if (player.pending !== null) { seekTo(player.pending); }
+      return true;
+    };
     player.cancelSeek = function () {
+      player.heldSeekKey = null;
       if (player.pending === null) { return false; }
       player.pending = null;
       updateTime(); showControls();
@@ -1585,7 +1593,7 @@
       forwardLabel.textContent = '+' + seekStep;
       rewind.setAttribute('aria-label', 'Назад на ' + seekStep + ' сек');
       forward.setAttribute('aria-label', 'Вперёд на ' + seekStep + ' сек');
-      timeline.setAttribute('aria-label', 'Позиция просмотра. Шаг ' + seekStep + ' сек. OK применяет, Back отменяет.');
+      timeline.setAttribute('aria-label', 'Позиция просмотра. Удерживайте стрелку для ускорения и отпустите для перемотки.');
     }
 
     function updateToggle() {
@@ -1711,7 +1719,7 @@
       var duration = isFinite(video.duration) ? video.duration : 0;
       var shownPosition = !player.wantsPlay && typeof player.pausedTarget === 'number' ? player.pausedTarget : video.currentTime;
       played.textContent = clock(shownPosition) + (duration ? ' / ' + clock(duration) : '');
-      target.textContent = player.pending === null ? '' : 'Перейти к ' + clock(player.pending) + ' · OK';
+      target.textContent = player.pending === null ? '' : 'Перейти к ' + clock(player.pending);
       if (!timeline.disabled) {
         var position = player.pending === null ? shownPosition : player.pending;
         timeline.value = String(Math.floor(position));
@@ -1920,7 +1928,7 @@
     if (readingKey(node, key)) { event.preventDefault(); return; }
     if (timeline && (key === 13 || key === 37 || key === 39)) {
       event.preventDefault();
-      activePlayer.timelineKey(key, event.repeat);
+      if (key !== 13) { activePlayer.timelineKey(key); }
       return;
     }
     if ((key === 37 || key === 39) && node && node.hasAttribute('data-featured-slot') && view.featuredArrow) {
@@ -1946,13 +1954,16 @@
       if (activePlayer) { activePlayer.showControls(); }
     }
   });
+  document.addEventListener('keyup', function (event) {
+    if (activePlayer && activePlayer.releaseTimelineKey(event.keyCode || event.which)) { event.preventDefault(); }
+  });
 
   window.addEventListener('pagehide', function () { if (activePlayer) { savePosition(activePlayer, activePlayer.ended); } });
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) {
       if (voteScan !== null) { window.clearTimeout(voteScan); voteScan = null; }
       loadMetadata.visible([]);
-      if (activePlayer) { activePlayer.pause(); }
+      if (activePlayer) { activePlayer.cancelSeek(); activePlayer.pause(); }
     } else { scheduleVotes(); }
   });
   window.addEventListener('popstate', function () {
@@ -1967,10 +1978,12 @@
   ensureFocus('cat-all');
   window.setTimeout(function () {
     if (api.initializeSite && api.account() === 'guest') {
-      api.initializeSite(function () {
-        if (view.name === 'account' && api.account() !== 'guest') { render('sign-out'); }
+      api.initializeSite(function (error) {
+        restoreError = error || null;
+        if (view.name === 'account' && !view.waiting) { render(api.account() === 'guest' ? 'login' : 'sign-out'); }
         else { refreshAccountChrome(); }
       });
+      refreshAccountChrome();
     } else { restoreSession(); }
   }, 0);
 }(window, document, window.VFMCore, window.VFMFilmix));

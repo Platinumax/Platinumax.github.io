@@ -105,12 +105,12 @@ test('navigation and live diagnostics work while Filmix is pending and after HTT
   } finally { release(); }
 });
 
-async function key(page, code) {
-  await page.evaluate(value => {
-    const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true });
+async function key(page, code, type = 'keydown') {
+  await page.evaluate(({value,kind}) => {
+    const event = new KeyboardEvent(kind, { bubbles: true, cancelable: true });
     Object.defineProperty(event, 'keyCode', { value });
     document.activeElement.dispatchEvent(event);
-  }, code);
+  }, {value:code,kind:type});
 }
 
 test('mock catalog, ordinary remote navigation, sign-in errors, live media element and resume', { timeout: 50000 }, async t => {
@@ -185,7 +185,7 @@ test('mock catalog, ordinary remote navigation, sign-in errors, live media eleme
   await key(page, 461);
   assert.equal(await page.locator('.seek-position').textContent(), '');
   await key(page, 39);
-  await key(page, 13);
+  await key(page, 39, 'keyup');
   await page.waitForFunction(() => document.querySelector('video')?.currentTime >= 9);
   await key(page, 19);
   await page.waitForFunction(() => document.querySelector('video')?.paused);
@@ -212,7 +212,7 @@ test('mock catalog, ordinary remote navigation, sign-in errors, live media eleme
   assert.deepEqual(errors, []);
 });
 
-test('one-second remote seek, quality and voice changes preserve a paused frame', { timeout: 23000 }, async t => {
+test('accelerated timeline commits on release and one-second buttons preserve paused playback', { timeout: 23000 }, async t => {
   const page = await browserPage(t);
   await page.route('https://**/*', route => route.abort());
   const byKey = name => page.locator(`[data-key="${name}"]`);
@@ -237,13 +237,28 @@ test('one-second remote seek, quality and voice changes preserve a paused frame'
   assert.equal(await byKey('seek-step').inputValue(), '1');
   assert.equal(await byKey('forward').getAttribute('aria-label'), 'Вперёд на 1 сек');
   await byKey('timeline').focus();
-  await key(page, 39);
+  await media.evaluate(video => {
+    Object.defineProperty(video, 'duration', {value:600, configurable:true});
+    video.dispatchEvent(new Event('durationchange'));
+  });
+  for (const target of ['0:21','0:36','0:51','1:21','1:51','2:21','3:21','4:21']) {
+    await key(page, 39);
+    assert.equal(await page.locator('.seek-position').textContent(), 'Перейти к ' + target);
+  }
   assert.equal(await media.evaluate(video => video.currentTime), 6);
   await key(page, 461);
   assert.equal(await page.locator('.seek-position').textContent(), '');
+  await key(page, 39, 'keyup');
+  await media.evaluate(video => { delete video.duration; video.dispatchEvent(new Event('durationchange')); });
   await key(page, 39);
-  await key(page, 13);
+  await key(page, 39, 'keyup');
+  await page.waitForFunction(() => { const video = document.querySelector('video'); return video.paused && !video.seeking && Math.abs(video.currentTime - 21) < 0.15; });
+  await key(page, 37);
+  await key(page, 37, 'keyup');
+  await page.waitForFunction(() => { const video = document.querySelector('video'); return !video.seeking && video.currentTime === 6; });
+  await byKey('forward').click();
   await page.waitForFunction(() => { const video = document.querySelector('video'); return video.paused && !video.seeking && Math.abs(video.currentTime - 7) < 0.15; });
+  await byKey('timeline').focus();
   await key(page, 38);
   assert.equal(await page.locator('.stage.controls-hidden').count(), 1);
   await key(page, 13);
@@ -255,6 +270,8 @@ test('one-second remote seek, quality and voice changes preserve a paused frame'
   const anchor = await menu.boundingBox();
   const list = await page.locator('.choice-panel').boundingBox();
   assert(list.y + list.height < anchor.y, 'player quality menu opens above its selector');
+  const step = await byKey('seek-step').boundingBox();
+  assert(step.x < (await byKey('rewind').boundingBox()).x, 'seek step is the leftmost bottom control');
   await key(page, 461);
   for (const width of [1280, 720]) {
     await page.setViewportSize({width, height:720});
@@ -761,6 +778,8 @@ test('remote Back closes an open list and the diagnostic panes scroll with the a
   assert.equal(await focus(), 'trace-17');
   const list = page.locator('.trace-list');
   assert(await list.evaluate(node => node.scrollTop > 0));
+  assert(await page.locator('#shell, .trace-list, .trace-details').evaluateAll(nodes => nodes.every(node =>
+    getComputedStyle(node, '::-webkit-scrollbar').display === 'none')));
   assert.equal(await byKey('trace-17').getAttribute('aria-current'), 'false');
   await page.keyboard.press('ArrowRight');
   assert.equal(await focus(), 'trace-details');
@@ -854,6 +873,41 @@ test('remote settings select official addresses, use and save a custom address, 
   await page.getByText('Сейчас используется filmix.gg').waitFor();
   assert.equal(await key('site-mode').inputValue(), 'auto');
   assert.equal(await key('site-remove-0').count(), 0);
+});
+
+test('a movie opened during Filmix session restore waits for the web source through a busy reply', { timeout: 20000 }, async t => {
+  const page = await browserPage(t);
+  let mobileCalls = 0;
+  await page.route('https://**/*', route => {
+    if (new URL(route.request().url()).hostname === 'api.filmix.tv') mobileCalls += 1;
+    return route.abort();
+  });
+  await page.addInitScript(() => {
+    window.webRequests = [];
+    let attempts = 0;
+    window.PalmServiceBridge = class {
+      call(uri) {
+        const method = uri.split('/').pop();
+        window.webRequests.push(method);
+        let response = {returnValue:true, ok:true, site:'filmix.gg'};
+        if (method === 'catalog') response.cards = '<article class="shortstory" data-id="6423"><h2 class="name"><a href="https://filmix.gg/film/triller/6423-fixture.html">Престиж</a></h2></article>';
+        if (method === 'status' && ++attempts === 1) response = {...response, ok:false, code:'busy', active:false, remembered:true};
+        else if (method === 'status') response = {...response, active:true, remembered:true};
+        if (method === 'profile') response.profile = {name:'fixture-account', plan:'pro_plus'};
+        if (method === 'videos') response.tracks = [{season:0,episode:0,voice:'Дубляж',sources:[{quality:1080,url:'https://media.example/test.mp4'}]}];
+        setTimeout(() => this.onservicecallback?.(JSON.stringify(response)), method === 'status' ? 400 : 15);
+      }
+    };
+  });
+  const byKey = name => page.locator(`[data-key="${name}"]`);
+  await page.goto(index);
+  await byKey('item-6423').click();
+  await byKey('watch').waitFor();
+  assert.equal(await byKey('quality-0').textContent(), '1080p');
+  assert.equal(mobileCalls, 0);
+  const requests = await page.evaluate(() => window.webRequests);
+  assert.deepEqual(requests.filter(item => /^(status|videos)$/.test(item)), ['status','status','videos']);
+  await page.getByText(' · PRO+', {exact:true}).waitFor();
 });
 
 test('startup restores the saved session, retries safely and persists logout', { timeout: 25000 }, async t => {

@@ -101,11 +101,20 @@
     function checkStatus(done) {
       if (statusListeners) { statusListeners.push(done); return; }
       statusListeners = [done];
-      call('status', {}, function (error) {
-        var listeners = statusListeners;
-        statusListeners = null;
-        listeners.forEach(function (listener) { listener(error); });
-      });
+      var retries = [250, 600, 1300];
+      function inspect() {
+        call('status', {}, function (error) {
+          if (error && (error.code === 'busy' || error.code === 'site_changed') && retries.length) {
+            window.setTimeout(inspect, retries.shift());
+            return;
+          }
+          checked = !error || error.code === 'signin';
+          var listeners = statusListeners;
+          statusListeners = null;
+          listeners.forEach(function (listener) { listener(error); });
+        });
+      }
+      inspect();
     }
 
     return {
@@ -118,7 +127,7 @@
         pendingSettings = true;
         call('siteSettings', data, function (error) {
           pendingSettings = false;
-          if (!error && site) { call('status', {}, function () {}); }
+          if (!error && site) { checkStatus(function () {}); }
           done(error);
         });
       },
@@ -133,7 +142,11 @@
           });
         });
       },
-      account: function () { return siteState === 'guest' ? mobile.account() : siteState; },
+      account: function () {
+        var fallback = mobile.account();
+        if (statusListeners && siteState !== 'active' && fallback !== 'active') { return 'restoring'; }
+        return siteState === 'guest' ? fallback : siteState;
+      },
       profile: function () {
         if (siteState === 'guest') { return mobile.profile(); }
         return { name: siteProfile && siteProfile.name || 'Аккаунт',
@@ -141,8 +154,7 @@
       },
       remembered: function () { return siteState === 'guest' ? mobile.remembered() : siteRemembered; },
       refresh: function (done) {
-        if (checked && siteState === 'guest') { mobile.refresh(done); return; }
-        checked = true;
+        if (checked && siteState === 'guest' && !statusListeners) { mobile.refresh(done); return; }
         checkStatus(function (error) {
           if (!error && siteState === 'guest' && mobile.account() === 'saved') { mobile.refresh(done); return; }
           done(error);
@@ -150,7 +162,6 @@
       },
       initializeSite: function (done) {
         if (checked) { done(null); return; }
-        checked = true;
         checkStatus(done);
       },
       signIn: function (login, password, done, useMobile, confirmedSite) {
@@ -177,11 +188,20 @@
         call('rating', { id: card.id, page: card.page, direction: direction, site: site }, done);
       },
       videos: function (id, done, card) {
-        if (siteState !== 'active' || !card || !card.page) { mobile.videos(id, done); return; }
-        call('videos', { id: id, page: card.page }, function (error, result) {
-          if (error && error.code === 'playlist') { mobile.videos(id, done); return; }
-          done(error, result && result.tracks);
-        });
+        if (!card || !card.page) { mobile.videos(id, done); return; }
+        function load(error) {
+          if (siteState !== 'active') {
+            if (error && error.code !== 'signin' && (siteState === 'saved' || error.code === 'busy')) { done(error); }
+            else { mobile.videos(id, done); }
+            return;
+          }
+          call('videos', { id: id, page: card.page }, function (failure, result) {
+            if (failure && failure.code === 'playlist') { mobile.videos(id, done); return; }
+            done(failure, result && result.tracks);
+          });
+        }
+        if (siteState !== 'active' && (statusListeners || !checked || siteState === 'saved')) { checkStatus(load); }
+        else { load(null); }
       }
     };
   }
