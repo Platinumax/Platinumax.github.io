@@ -49,7 +49,7 @@ test('authenticated Filmix profile uses observed plan flags and logout accepts a
   api.signIn('local-name', 'fixture-password', error => assert.equal(error, null));
   sent[0].reply(200, '{"token":"test-hash"}');
   sent[1].reply(200, '{"accessToken":"sample-access","refreshToken":"sample-refresh","is_pro":false,"is_pro_plus":true}');
-  assert.deepEqual(api.profile(), { name: 'local-name', subscription: 'Подписка PRO+' });
+  assert.deepEqual(api.profile(), { name: 'local-name', subscription: 'Подписка PRO+', plan: 'pro_plus' });
   api.refresh(error => assert.ifError(error));
   sent[2].reply(200, '{"accessToken":"renewed-access"}');
   assert.equal(api.profile().subscription, 'Подписка PRO+');

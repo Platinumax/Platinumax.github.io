@@ -198,8 +198,9 @@
       traces: function (done) { done(trace.list()); },
       account: function () { return access ? 'active' : pendingRefresh ? 'restoring' : session ? 'saved' : 'guest'; },
       profile: function () {
+        var plan = access ? storedPlan(session) : '';
         return { name: session && typeof session.login === 'string' && session.login || 'Filmix',
-          subscription: access && plans[storedPlan(session)] || 'Подписка не уточнена' };
+          subscription: plans[plan] || 'Подписка не уточнена', plan: plan === 'plus' ? 'pro_plus' : plan };
       },
       remembered: function () { return persistent; },
       signOut: signOut,

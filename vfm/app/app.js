@@ -193,6 +193,7 @@
     if (!account) { return; }
     var state = api.account();
     account.title = '';
+    account.removeAttribute('aria-label');
     if (state !== 'active') {
       account.textContent = state === 'guest' ? 'Войти в Filmix' : state === 'restoring' ? 'Проверяем сеанс…' : 'Проверить сеанс';
       return;
@@ -200,8 +201,12 @@
     var profile = api.profile();
     account.textContent = '';
     account.title = profile.name + ' · ' + profile.subscription;
+    account.setAttribute('aria-label', account.title);
     el('span', 'account-name', profile.name, account);
-    el('span', 'account-plan', ' · ' + profile.subscription, account);
+    if (profile.plan === 'pro' || profile.plan === 'pro_plus') {
+      el('span', 'account-plan account-badge', profile.plan === 'pro_plus' ? 'PRO+' : 'PRO', account)
+        .setAttribute('data-plan', profile.plan);
+    } else { el('span', 'account-plan', ' · ' + profile.subscription, account); }
   }
 
   function render(key) {

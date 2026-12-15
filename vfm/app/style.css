@@ -163,9 +163,12 @@ h2 { font-size: 22px; letter-spacing: -.015em; }
 }
 
 .account-actions { margin-top: 26px; }
-.nav button.account { display: -webkit-flex; display: flex; max-width: 285px; overflow: hidden; font-size: 15px; }
+.nav button.account { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; max-width: 285px; overflow: hidden; font-size: 15px; }
 .account-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .account-plan { -webkit-flex-shrink: 0; flex-shrink: 0; padding-left: 4px; color: #ffcf96; }
+.account-badge { margin-left: 7px; padding: 2px 6px; border-radius: 4px; font-size: 12px; line-height: 16px; }
+.account-badge[data-plan="pro"] { color: #fff; background: #c52129; }
+.account-badge[data-plan="pro_plus"] { color: #181d10; background: #75c71b; }
 .tile .card-votes { position: absolute; top: 6px; left: 6px; margin: 0; font-size: 14px; }
 .tile .card-votes span { padding: 3px 6px; margin-right: 4px; }
 

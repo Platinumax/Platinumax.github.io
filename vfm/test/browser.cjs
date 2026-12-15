@@ -1007,7 +1007,35 @@ test('a movie opened during Filmix session restore waits for the web source thro
   assert.equal(mobileCalls, 0);
   const requests = await page.evaluate(() => window.webRequests);
   assert.deepEqual(requests.filter(item => /^(status|videos)$/.test(item)), ['status','status','videos']);
-  await page.getByText(' · PRO+', {exact:true}).waitFor();
+  const badge = byKey('nav-account').locator('.account-badge[data-plan="pro_plus"]');
+  assert.equal(await badge.innerText(), 'PRO+');
+  assert.equal(await badge.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(117, 199, 27)');
+});
+
+test('the red PRO badge stays beside a long username in the TV header', { timeout: 20000 }, async t => {
+  const page = await browserPage(t);
+  await page.route('https://**/*', route => route.abort());
+  await page.addInitScript(() => {
+    window.PalmServiceBridge = class {
+      call(uri) {
+        const method = uri.split('/').pop();
+        const result = {returnValue:true, ok:true, active:true, remembered:true, site:'filmix.gg'};
+        if (method === 'profile') result.profile = {name:'long-filmix-account-name-for-tv-check', plan:'pro'};
+        setTimeout(() => this.onservicecallback?.(JSON.stringify(result)), 20);
+      }
+    };
+  });
+  await page.goto(index);
+  const account = page.locator('[data-key="nav-account"]');
+  const badge = account.locator('.account-badge[data-plan="pro"]');
+  assert.equal(await badge.innerText(), 'PRO');
+  assert.equal(await badge.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(197, 33, 41)');
+  assert.equal(await account.getAttribute('aria-label'), 'long-filmix-account-name-for-tv-check · PRO');
+  assert(await account.evaluate(node => {
+    const name = node.querySelector('.account-name').getBoundingClientRect();
+    const badge = node.querySelector('.account-badge').getBoundingClientRect();
+    return name.right < badge.left && badge.right < node.getBoundingClientRect().right;
+  }));
 });
 
 test('startup restores the saved session, retries safely and persists logout', { timeout: 25000 }, async t => {

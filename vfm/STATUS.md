@@ -1,5 +1,15 @@
 # Статус VFM
 
+## VFM 0.1.28
+
+- ID текущего задания: `VFM-20261215-PLAN-BADGES-028`
+- Версия: 0.1.28
+- Статус: **PUBLISHING**
+- Последнее обновление: 2026-12-15 22:32 (Киев)
+- Рядом с ником в правом верхнем углу VFM показывает красный значок PRO и зелёный PRO+. Цвета сверены со значками и стилями Filmix. [Красный значок Filmix](https://filmix.gg/templates/Filmix/media/img/svg/pro_icon.svg) · [Зелёный значок Filmix](https://filmix.gg/templates/Filmix/media/img/svg/proplus_icon.svg)
+- Прошли 64 теста Node и 21 сценарий Edge, включая оба цвета и размещение при длинном нике. Сетевой сценарий Edge пропущен. Распакованный IPK проверен в Chromium 38, пакет установлен и запущен на LG.
+- IPK: 2 275 148 байт. SHA-256 `a36dff9d6db25638c054d6b3e25962097190e9695d3313860e4d7a0552f5b785`.
+
 ## VFM 0.1.27
 
 - ID текущего задания: `VFM-20261215-AUTOPLAY-COLLECTIONS-027`

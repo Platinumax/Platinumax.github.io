@@ -149,8 +149,9 @@
       },
       profile: function () {
         if (siteState === 'guest') { return mobile.profile(); }
+        var plan = siteProfile && siteProfile.plan;
         return { name: siteProfile && siteProfile.name || 'Аккаунт',
-          subscription: siteProfile && plans[siteProfile.plan] || 'Тариф уточняется', website: true };
+          subscription: plans[plan] || 'Тариф уточняется', plan: plan || '', website: true };
       },
       remembered: function () { return siteState === 'guest' ? mobile.remembered() : siteRemembered; },
       refresh: function (done) {
