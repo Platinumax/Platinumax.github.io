@@ -44,3 +44,13 @@ Pending, not passed. Verify actual API vs mocks vs LG separately.
 - NET: UTF-8/windows-1251, Chrome38, CORS, timeouts, verified domain configuration change, invalid domain rejection, no credentials across origins.
 - PLAYER: existing authorized playback, permitted qualities/translations, seek/resume; guest vs account, PRO+ only with eligible account; notifications/profile schema as applicable.
 - LG: remote focus, vertical scroll, Back, history posters, search, login form, version/build ID. Report evidence and blockers, no fabricated pass.
+
+## QA VFM-QA-20261226-CAROUSEL-031
+
+- Дата: 2026-12-26
+- Задание: VFM-20261226-CAROUSEL-031 (ручное)
+- Версия: 0.1.31
+- Устройство: LG webOS 3.4.3 / Chromium 38.
+- Установка приложения и сервиса 0.1.31 подтверждена. Запуск подтверждён запросом foreground app.
+- Владелец после визуального теста сообщил: «да вышло довольно таки не плохо», затем одобрил перенос в main. Слабый резерв 0.1.30 заменён более строгим запасом за 240 дней. Полный регресс плеера или диагностики не проводился.
+- Эксперимент с сериалами не входит в релиз.
