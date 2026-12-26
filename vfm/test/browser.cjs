@@ -1148,7 +1148,9 @@ test('Balance replaces only the homepage carousel and caches bounded Filmix requ
   for (const title of ['Клэйфейс','Рокки','Клифф Бут','Голодные игры','Дюна','Джуманджи','Ранее отобранный']) assert(all.includes(title));
   assert(!all.includes('Мстители'));
   const reads = await page.evaluate(()=>window.poolReads);
-  assert.deepEqual(reads,[[1,'','filmix.gg'],[2,'','filmix.gg'],[3,'','filmix.gg'],[1,'rating-desc','filmix.gg'],[2,'rating-desc','filmix.gg'],[3,'rating-desc','filmix.gg']]);
+  assert.equal(reads.length, 24);
+  assert.deepEqual(reads.filter(r=>r[1]==='').map(r=>r[0]), Array.from({length:12},(_,i)=>i+1));
+  assert.deepEqual(reads.filter(r=>r[1]==='rating-desc').map(r=>r[0]), Array.from({length:12},(_,i)=>i+1));
   await page.locator('[data-key="selection-701"]').focus();
   await page.keyboard.press('Enter');
   await page.getByRole('heading',{name:'Клэйфейс',exact:true}).waitFor();

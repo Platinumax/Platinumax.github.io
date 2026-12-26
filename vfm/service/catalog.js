@@ -108,7 +108,7 @@ function load(send, data, respond) {
   var pool = data.featuredPool === true;
   // The separate recommendation pool is deliberately bounded and cannot change catalogue filters.
   if (pool && (data.category !== 's0' || !year(data.yearFrom) || !year(data.yearTo) ||
-      data.yearTo - data.yearFrom > 1 || data.page > 3 || data.query || data.genre || data.collection ||
+      data.yearTo - data.yearFrom > 1 || data.page > 12 || data.query || data.genre || data.collection ||
       data.country || data.qualityMin || data.releaseType || data.translation || data.translationId ||
       typeof data.scoreAbove === 'number' || (data.sort && data.sort !== 'rating-desc'))) {
     respond({ ok: false, code: 'catalog_options' }); return;
@@ -119,7 +119,14 @@ function load(send, data, respond) {
   if (request.shortQuery) { respond({ ok: false, code: 'search_short' }); return; }
   var home = request.route === '/' && !request.fields && !data.yearFrom && !data.yearTo && !data.sort &&
     !data.qualityMin && !data.releaseType && !data.translation && typeof data.scoreAbove !== 'number';
-  send(transport.cookieJar(), request.route, request.fields || null, function (error, status, html) {
+  var route = request.route;
+  // Filmix's own catalogue loader honors its 60-card presentation cookie.
+  // Keep the normal catalogue request and cookie jar unchanged.
+  if (pool) {
+    var base = '/film/' + (data.yearFrom === data.yearTo ? 'y' + data.yearFrom : 'y' + data.yearFrom + '-y' + data.yearTo) + '/';
+    route = '/loader.php?requested_url=' + encodeURIComponent(base) + '&do=cat&category=film&cstart=' + data.page;
+  }
+  send(transport.cookieJar(), route, request.fields || null, function (error, status, html) {
     if (error) { respond({ ok: false, code: error.message === 'timeout' ? 'timeout' : 'network' }); return; }
     if (status !== 200) { respond({ ok: false, code: 'http', status: status }); return; }
     var batch = extract(html, pool);
@@ -143,7 +150,7 @@ function load(send, data, respond) {
     batch.ok = true;
     batch.status = status;
     respond(batch);
-  }, request.page, home ? 'document' : undefined);
+  }, request.page || request.route, pool ? 'featuredPool' : home ? 'document' : undefined);
 }
 
 module.exports = { selection: selection, extract: extract, load: load, facets: facets };

@@ -18,7 +18,7 @@
   var stack = [];
   var activePlayer = null;
   var catalogWindow = 72;
-  var featuredLimit = 50;
+  var featuredLimit = 100;
   var restoreError = null;
   var catalogFacets = null;
   var facetListeners = null;
@@ -565,8 +565,8 @@
   function showFeatured(current, original, smart) {
     var shelf = current.featuredShelf;
     if (!shelf) {
-      shelf = current.featuredShelf = { items: original.slice(0, featuredLimit), offset: 0,
-        nextPage: 1, smart: smart, more: !smart && !current.result.cached && original.length < featuredLimit };
+      shelf = current.featuredShelf = { items: original.slice(0, smart ? featuredLimit : 50), offset: 0,
+        nextPage: 1, smart: smart, more: !smart && !current.result.cached && original.length < 50 };
     }
     var items = shelf.items;
     var section = el('section', 'featured-shelf', null, screen);
@@ -586,7 +586,7 @@
       var indicator = screen.querySelector('.featured-status');
       if (!indicator) { return; }
       indicator.textContent = current.smartFeaturedLoading && !shelf.smart ? 'Обновляем топ фильмов…' : shelf.loading ? 'Загружаем ещё фильмы…' :
-        shelf.failed ? 'Подборка не загрузилась полностью. Нажмите вправо ещё раз.' : '';
+        shelf.failed ? 'Подборка не загрузилась полностью. Нажмите вправо ещё раз.' : shelf.smart ? ' · ' + items.length + ' фильмов' : '';
     }
     function loadMore() {
       if (!shelf.more || shelf.loading) { return; }
@@ -601,13 +601,13 @@
           var seen = {};
           items.forEach(function (item) { seen[item.id] = true; });
           result.items.forEach(function (item) {
-            if (items.length < featuredLimit && item.section === 's0' && item.page && !seen[item.id]) {
+            if (items.length < (shelf.smart ? featuredLimit : 50) && item.section === 's0' && item.page && !seen[item.id]) {
               seen[item.id] = true;
               items.push(item);
             }
           });
           shelf.nextPage += 1;
-          shelf.more = result.next && items.length < featuredLimit && shelf.nextPage <= 5;
+          shelf.more = result.next && items.length < (shelf.smart ? featuredLimit : 50) && shelf.nextPage <= 5;
         }
         feedback();
         if (view !== current || !screen.contains(controls)) { return; }

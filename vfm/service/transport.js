@@ -93,6 +93,7 @@ function request(jar, route, fields, done, page, mode, hostname) {
     delete headers.Referer;
   }
   var cookies = cookieNames.filter(function (name) { return validCookie(jar[name]); }).map(function (name) { return name + '=' + jar[name].value; });
+  if (mode === 'featuredPool') { cookies.push('per_page_news=60'); }
   if (cookies.length) { headers.Cookie = cookies.join('; '); }
   if (body !== null) {
     headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
