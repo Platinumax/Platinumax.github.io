@@ -296,6 +296,8 @@
     view.firstPage = 1;
     view.result = null;
     view.featuredShelf = null;
+    view.smartFeatured = null; view.smartFeaturedTried = false; view.smartFeaturedLoading = false;
+    view.smartFeaturedToken = (view.smartFeaturedToken || 0) + 1;
     view.filterCursor = null;
     view.resetFocus = key;
     catalogLoad(1, true, true);
@@ -320,14 +322,50 @@
     }
   }
 
+  function homeCatalogue(current) {
+    return current.name === 'catalog' && !current.category && !current.genre && !current.sort &&
+      !current.yearFrom && !current.yearTo && !current.country && !current.releaseType &&
+      !current.qualityMin && !current.translation && !current.translationId && typeof current.scoreAbove !== 'number';
+  }
+
+  function prepareSmartFeatured(current) {
+    if (!current.result || current.smartFeaturedTried || !api.catalog.smartFeatured || !api.site || !api.site()) { return; }
+    current.smartFeaturedTried = true;
+    current.smartFeaturedLoading = true;
+    var token = current.smartFeaturedToken || 0;
+    function active() { return view === current && homeCatalogue(current) && (current.smartFeaturedToken || 0) === token && !document.hidden; }
+    window.setTimeout(function () {
+      if (!active()) { if ((current.smartFeaturedToken || 0) === token) { current.smartFeaturedLoading = false; current.smartFeaturedTried = false; } return; }
+      api.catalog.smartFeatured(function (error, result) {
+        if ((current.smartFeaturedToken || 0) !== token) { return; }
+        current.smartFeaturedLoading = false;
+        if (!active()) { current.smartFeaturedTried = false; return; }
+        var key = focusKey();
+        // Never shift posters under the remote while the user is browsing the fallback shelf.
+        if (!error && result && result.items.length && !/^selection-/.test(key || '') && !current.filtersOpen &&
+            !(current.featuredShelf && current.featuredShelf.loading)) {
+          current.smartFeatured = result;
+          current.featuredShelf = null;
+          render(key);
+        } else {
+          var indicator = screen.querySelector('.featured-status');
+          if (indicator) { indicator.textContent = ''; }
+        }
+      }, active);
+    }, 0);
+  }
+
   function showCatalog() {
     var current = view;
     var isSearch = current.name === 'search';
     if (isSearch) { title('Поиск'); }
-    else if (!current.category && !current.genre && !current.sort && !current.yearFrom && !current.yearTo &&
-        !current.country && !current.releaseType && typeof current.scoreAbove !== 'number' &&
-        current.result && current.result.featured && current.result.featured.length) {
-      showFeatured(current, current.result.featured);
+    else if (homeCatalogue(current) && current.result) {
+      prepareSmartFeatured(current);
+      if (current.smartFeatured && current.smartFeatured.items.length) {
+        showFeatured(current, current.smartFeatured.items, true);
+      } else if (current.result.featured && current.result.featured.length) {
+        showFeatured(current, current.result.featured, false);
+      } else { catalogHeading(current.result.items[0]); }
     } else { catalogHeading(current.result && current.result.items[0]); }
     if (isSearch) {
       var form = el('form', 'search', null, screen);
@@ -524,15 +562,15 @@
     button(content, 'featured-card', 'Открыть карточку', function () { details(feature); }, 'button primary');
   }
 
-  function showFeatured(current, original) {
+  function showFeatured(current, original, smart) {
     var shelf = current.featuredShelf;
     if (!shelf) {
       shelf = current.featuredShelf = { items: original.slice(0, featuredLimit), offset: 0,
-        nextPage: 1, more: !current.result.cached && original.length < featuredLimit };
+        nextPage: 1, smart: smart, more: !smart && !current.result.cached && original.length < featuredLimit };
     }
     var items = shelf.items;
     var section = el('section', 'featured-shelf', null, screen);
-    var heading = el('h1', '', 'Подборка Filmix', section);
+    var heading = el('h1', '', shelf.smart ? 'Топ фильмов VFM' : 'Подборка Filmix', section);
     heading.id = 'featured-heading';
     section.setAttribute('aria-labelledby', heading.id);
     var status = el('span', 'featured-status', '', heading);
@@ -547,7 +585,7 @@
       if (view !== current) { return; }
       var indicator = screen.querySelector('.featured-status');
       if (!indicator) { return; }
-      indicator.textContent = shelf.loading ? 'Загружаем ещё фильмы…' :
+      indicator.textContent = current.smartFeaturedLoading && !shelf.smart ? 'Обновляем топ фильмов…' : shelf.loading ? 'Загружаем ещё фильмы…' :
         shelf.failed ? 'Подборка не загрузилась полностью. Нажмите вправо ещё раз.' : '';
     }
     function loadMore() {
@@ -601,7 +639,7 @@
       scheduleVotes();
       var track = el('div', 'featured-track', null, controls);
       visible = Math.min(items.length, columns);
-      for (var slot = 0; slot < visible; slot += 1) { placeFeatured(track, at(slot), slot); }
+      for (var slot = 0; slot < visible; slot += 1) { placeFeatured(track, at(slot), slot, shelf.smart); }
       if (items.length > visible || shelf.more) {
         button(controls, 'selection-next', '›', function () { move(1, 'selection-next'); }, 'featured-arrow')
           .setAttribute('aria-label', 'Следующая карточка подборки');
@@ -616,7 +654,7 @@
     feedback();
   }
 
-  function placeFeatured(track, item, slot) {
+  function placeFeatured(track, item, slot, smart) {
     var tile = button(track, 'selection-' + item.id, '', function () { details(item); }, 'featured-card');
     tile.setAttribute('data-featured-slot', String(slot));
     tile.title = item.title;
@@ -624,7 +662,7 @@
     el('span', 'featured-name', item.title, tile);
     el('span', 'featured-votes', '\u00a0', tile);
     tile.voteId = item.id;
-    tile.voteUrl = item.page;
+    tile.voteUrl = smart && item.votes ? '' : item.page;
     if (item.votes) { paintFeaturedVotes(tile, item.votes); }
     paintVotes(tile);
   }
@@ -1421,6 +1459,8 @@
         page.request = (page.request || 0) + 1;
         page.result = null; page.loading = false; page.error = null; page.page = 1;
         page.genres = []; page.featuredShelf = null; page.filterCursor = null;
+        page.smartFeatured = null; page.smartFeaturedTried = false; page.smartFeaturedLoading = false;
+        page.smartFeaturedToken = (page.smartFeaturedToken || 0) + 1;
       });
     }
     window.setTimeout(function () {

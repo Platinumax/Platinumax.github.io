@@ -5,6 +5,8 @@
   var hosts = window.VFMHosts;
   var filterPageSize = 16;
   var sourcePageLimit = 12;
+  var featuredTTL = 60 * 60 * 1000;
+  var day = 86400000;
 
   function absolute(url, site) {
     if (!url) { return ''; }
@@ -103,7 +105,16 @@
         item.votes = { signed: Number(signed), likes: Number(likes), dislikes: Number(dislikes) };
       }
       item.translation = field('.item.translate .item-content').slice(0, 100);
+      if (batch.featuredPool === true) {
+        var time = article.querySelector('time.date[datetime]');
+        var timestamp = time && time.getAttribute('datetime');
+        // Require the actual offset supplied by Filmix, not the television's local timezone.
+        if (timestamp && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/.test(timestamp)) {
+          item.updatedAt = Date.parse(timestamp);
+        }
+      }
       var quality = field('.quality');
+      if (batch.featuredPool === true) { item.qualityLabel = quality.slice(0, 50); }
       item.releaseType = core.releaseType(quality);
       var resolution = /\b(2160|1080|720|480)(?:[pр]|\b)/i.exec(quality);
       item.releaseQuality = /(?:^|\W)4[kк](?![a-zа-я0-9])|\bUHD\b/i.test(quality) ? 2160 : resolution ? Number(resolution[1]) : 0;
@@ -128,10 +139,95 @@
     return { items: items, next: next || batch.next === true, featured: parseFeatured(batch.featured, site), site: site };
   }
 
+  // Same admission thresholds and weights as the verified VFM laboratory Balance preset.
+  // Previous dates are only used for sorting; changed quality/translation starts a new freshness observation.
+  function rankFeatured(items, previous, now) {
+    var maxRating = 1, maxLikes = 1, seen = Object.create(null), history = Object.create(null);
+    var pool = [];
+    items.forEach(function (item) {
+      if (!item || !item.id || item.section !== 's0' || !item.page || seen[item.id] || !item.votes ||
+          typeof item.updatedAt !== 'number' || !isFinite(item.updatedAt) || item.updatedAt > now + day) { return; }
+      seen[item.id] = true;
+      var v = item.votes, age = Math.max(0, (now - item.updatedAt) / day);
+      var total = v.likes + v.dislikes, ratio = total ? v.likes / total : 0;
+      var signature = (item.qualityLabel || '') + '|' + (item.translation || '');
+      var earlier = previous && previous[item.id], sortDate = item.updatedAt;
+      if (item.qualityLabel && earlier && earlier.signature === signature &&
+          typeof earlier.date === 'number' && earlier.date <= item.updatedAt) {
+        // Keep the prior ranking date across unchanged refreshes; ignore minute-level differences.
+        if (item.updatedAt - earlier.date > day) { sortDate = earlier.date; }
+      }
+      history[item.id] = { date: sortDate, signature: signature };
+      maxRating = Math.max(maxRating, Math.abs(v.signed)); maxLikes = Math.max(maxLikes, v.likes);
+      function passes(a, r, n, l, p) {
+        return age <= a && v.signed >= r && total >= n && v.likes >= l && ratio >= p;
+      }
+      if (passes(90, 200, 400, 400, .60) || passes(3, 50, 60, 30, .55) ||
+          passes(14, 50, 125, 100, .70) || passes(60, 200, 200, 200, .85)) {
+        pool.push({ item: item, age: Math.max(0, (now - sortDate) / day), ratio: ratio });
+      }
+    });
+    function log(value, max) { return Math.log(1 + value) / Math.log(1 + max); }
+    pool.forEach(function (entry) {
+      var v = entry.item.votes;
+      entry.score = 30 * Math.exp(-entry.age / 30) + 20 * log(v.signed, maxRating) +
+        15 * log(v.likes, maxLikes) + 35 * entry.ratio;
+    });
+    pool.sort(function (a, b) {
+      return b.score - a.score || b.item.votes.likes - a.item.votes.likes || a.age - b.age || a.item.id - b.item.id;
+    });
+    return { items: pool.slice(0, 50).map(function (entry) { return entry.item; }), history: history };
+  }
+
   function create(call, mobile, storage, activeSite) {
+    var smartPending = Object.create(null);
+    function smartFeatured(done, active) {
+      var site = activeSite();
+      if (!site) { done({ code: 'site_changed' }); return; }
+      var key = 'smart-featured-v1@' + site;
+      var saved = storage.get(key, null), now = Date.now();
+      var cached = saved && Array.isArray(saved.items) && saved.items.length && now - saved.at < 3 * day;
+      if (cached && now - saved.at < featuredTTL) { done(null, { items: saved.items, cached: true }); return; }
+      if (smartPending[site]) { done({ code: 'busy' }); return; }
+      smartPending[site] = true;
+      var currentYear = new Date(now).getUTCFullYear();
+      // During the first 90 days, December releases may still be fresh.
+      var firstYear = now - Date.UTC(currentYear, 0, 1) < 90 * day ? currentYear - 1 : currentYear;
+      var stream = 0, page = 1, items = [], started = now;
+      function finish(error) {
+        delete smartPending[site];
+        if (activeSite() !== site || active && !active()) { done({ code: 'site_changed' }); return; }
+        if (!error) {
+          var ranked = rankFeatured(items, saved && saved.history, Date.now());
+          if (ranked.items.length) {
+            storage.set(key, { at: Date.now(), items: ranked.items, history: ranked.history });
+            done(null, { items: ranked.items, cached: false }); return;
+          }
+          error = { code: 'response' };
+        }
+        if (cached) { done(null, { items: saved.items, cached: true }); return; }
+        done(error);
+      }
+      function next() {
+        if (activeSite() !== site || active && !active()) { finish({ code: 'site_changed' }); return; }
+        if (stream >= 2) { finish(null); return; }
+        if (Date.now() - started > 30000) { finish({ code: 'timeout' }); return; }
+        var data = { page: page, category: 's0', yearFrom: firstYear, yearTo: currentYear,
+          sort: stream ? 'rating-desc' : '', featuredPool: true, site: site };
+        website(data, function (error, result) {
+          if (error) { finish(error); return; }
+          items = items.concat(result.items.slice(0, 60));
+          if (page >= 3 || !result.next) { stream += 1; page = 1; }
+          else { page += 1; }
+          next();
+        });
+      }
+      next();
+    }
     function website(data, done) {
       call('catalog', data, function (error, batch) {
         if (error) { done(error); return; }
+        if (data.featuredPool && (!batch || batch.featuredPool !== true)) { done({ code: 'response' }); return; }
         var result;
         try { result = parse(batch, data.page); } catch (ignore) { result = null; }
         if (!result) { done({ code: 'response' }); return; }
@@ -214,7 +310,7 @@
       readNext();
     }
 
-    return function (query, page, done, filters) {
+    function catalog(query, page, done, filters) {
       filters = filters || {};
       var data = { query: query, page: page, category: filters.category || '', genre: filters.genre || '',
         yearFrom: filters.yearFrom, yearTo: filters.yearTo, country: filters.country, sort: filters.sort,
@@ -258,7 +354,9 @@
         }
         done(null, result);
       });
-    };
+    }
+    catalog.smartFeatured = smartFeatured;
+    return catalog;
   }
 
   function loadCollection(call, data, done) {
@@ -269,5 +367,5 @@
     });
   }
 
-  window.VFMSiteCatalog = { create: create, loadCollection: loadCollection };
+  window.VFMSiteCatalog = { create: create, loadCollection: loadCollection, rankFeatured: rankFeatured };
 }(window, window.VFMCore));

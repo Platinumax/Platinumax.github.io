@@ -75,11 +75,11 @@ function searchRequest(query, page, minYear, maxYear) {
   };
 }
 
-function extract(html) {
+function extract(html, featuredPool) {
   var cards = html.match(/<article\b[^>]*\bclass=["'][^"']*\bshortstory\b[^"']*["'][^>]*>[\s\S]*?<\/article\s*>/gi) || [];
   var navigation = html.match(/<(?:div|nav)\b[^>]*\bclass=["'][^"']*\bnavigation\b[^"']*["'][^>]*>[\s\S]*?<\/(?:div|nav)\s*>/gi) || [];
   return {
-    cards: cards.slice(0, 18).join(''),
+    cards: cards.slice(0, featuredPool ? 60 : 18).join(''),
     navigation: navigation.slice(0, 3).join('')
   };
 }
@@ -105,6 +105,14 @@ function collectionRoute(data) {
 }
 
 function load(send, data, respond) {
+  var pool = data.featuredPool === true;
+  // The separate recommendation pool is deliberately bounded and cannot change catalogue filters.
+  if (pool && (data.category !== 's0' || !year(data.yearFrom) || !year(data.yearTo) ||
+      data.yearTo - data.yearFrom > 1 || data.page > 3 || data.query || data.genre || data.collection ||
+      data.country || data.qualityMin || data.releaseType || data.translation || data.translationId ||
+      typeof data.scoreAbove === 'number' || (data.sort && data.sort !== 'rating-desc'))) {
+    respond({ ok: false, code: 'catalog_options' }); return;
+  }
   var route = data.collection && collectionRoute(data);
   var request = data.collection ? route && { route: route } : selection(data);
   if (!request) { respond({ ok: false, code: 'catalog_options' }); return; }
@@ -114,7 +122,8 @@ function load(send, data, respond) {
   send(transport.cookieJar(), request.route, request.fields || null, function (error, status, html) {
     if (error) { respond({ ok: false, code: error.message === 'timeout' ? 'timeout' : 'network' }); return; }
     if (status !== 200) { respond({ ok: false, code: 'http', status: status }); return; }
-    var batch = extract(html);
+    var batch = extract(html, pool);
+    if (pool) { batch.featuredPool = true; }
     if (home) { batch.featured = featured(html); }
     if (request.search) {
       batch.empty = /\bres_count\s*=\s*0\b/.test(html);
@@ -128,7 +137,7 @@ function load(send, data, respond) {
         !batch.cards && /\bid=["']dle-content["'][^>]*>\s*<script>\s*var\s+filter_data\s*=\s*\{/i.test(html)) {
       batch.empty = true;
     }
-    if ((!batch.cards && !batch.empty) || batch.cards.length + batch.navigation.length > 180000) {
+    if ((!batch.cards && !batch.empty) || batch.cards.length + batch.navigation.length > (pool ? 900000 : 180000)) {
       respond({ ok: false, code: 'response', status: status }); return;
     }
     batch.ok = true;

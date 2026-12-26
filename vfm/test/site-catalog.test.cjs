@@ -104,3 +104,18 @@ test('Homepage document request returns the public Filmix shelf alongside the ca
   }, { page:1, category:'s0' }, resolve));
   assert.equal(category.featured, undefined);
 });
+
+test('featured source reads up to 60 cards separately, keeping ordinary 18-card extraction unchanged', async () => {
+  const y = new Date().getUTCFullYear();
+  const markup = Array.from({length:65}, (_,i) => '<article class="shortstory" data-id="' + (i+1) + '">Film</article>').join('');
+  const data = { page:2, category:'s0', yearFrom:y, yearTo:y, sort:'rating-desc', featuredPool:true };
+  const pool = await new Promise(resolve => catalog.load((jar,route,fields,done) => {
+    assert.equal(route, '/film/y'+y+'/pages/2/'); assert.equal(fields.dledirection,'desc');
+    done(null,200,markup);
+  }, data, resolve));
+  assert.equal(pool.featuredPool, true);
+  assert.equal((pool.cards.match(/<article/g)||[]).length,60);
+  assert.equal((catalog.extract(markup).cards.match(/<article/g)||[]).length,18);
+  const invalid = await new Promise(resolve => catalog.load(() => assert.fail('unexpected network access'), {...data,page:4}, resolve));
+  assert.equal(invalid.code, 'catalog_options');
+});

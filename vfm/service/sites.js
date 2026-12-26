@@ -122,8 +122,9 @@ function create(send, store, sessionFor) {
   }
 
   function invoke(method, data, respond) {
-    var switching = method === 'catalog' || method === 'facets';
-    var pinned = method === 'signIn' || method === 'logout' || (method === 'rating' && data.direction !== undefined);
+    var pool = method === 'catalog' && data.featuredPool === true;
+    var switching = !pool && (method === 'catalog' || method === 'facets');
+    var pinned = pool || method === 'signIn' || method === 'logout' || (method === 'rating' && data.direction !== undefined);
     if (pinned && (!selected || data.site !== selected || configuring)) {
       respond(siteResult({ ok: false, code: 'site_changed' })); return;
     }

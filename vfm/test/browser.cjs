@@ -1102,3 +1102,63 @@ test('live HTTPS Filmix catalog, search and guest media options in Edge', { skip
     throw new Error(`${error.message}\nFailed requests: ${failures.join(', ')}`);
   }
 });
+
+test('Balance replaces only the homepage carousel and caches bounded Filmix requests', { timeout: 25000 }, async t => {
+  const page = await browserPage(t);
+  await page.route('https://**/*', route => route.abort());
+  await page.addInitScript(() => {
+    window.poolReads = [];
+    window.PalmServiceBridge = function () {};
+    const year = new Date().getUTCFullYear();
+    const article = (id, name, age, rating, likes, dislikes, section = 'film') => {
+      const stamp = new Date(Date.now()-age*86400000).toISOString();
+      return '<article class="shortstory" data-id="'+id+'"><h2 class="name"><a href="/'+section+'/drama/'+id+
+        '-fixture.html">'+name+'</a></h2><div class="item year">'+year+'</div><time class="date" datetime="'+stamp+'"></time>'+
+        '<div class="quality">WEB-DLRip 2160</div><span class="like"><span class="count">'+rating+'</span></span>'+
+        '<span class="ratePos">'+likes+'</span><span class="rateNeg">'+dislikes+'</span></article>';
+    };
+    const original = '<li><a href="/film/drama/900-fixture.html"><img class="film-poster" title="Старая карусель" alt="Film, '+year+'"></a></li>';
+    const rc = [
+      article(701,'Клэйфейс',10.44,1201,1344,143),article(702,'Рокки',4.47,359,249,38),
+      article(703,'Клифф Бут',2.12,226,253,27),article(704,'Голодные игры',36.55,222,239,17),
+      article(705,'Дюна',9.86,66,102,36),article(706,'Джуманджи',1.42,110,37,27),
+      article(707,'Мстители',1,-353,23,376),article(708,'Ранее отобранный',46,2677,2112,249)
+    ];
+    window.PalmServiceBridge.prototype.call = function (path, raw) {
+      const method = path.split('/').pop(), data=JSON.parse(raw);
+      const out={returnValue:true,ok:true,site:'filmix.gg',siteVersion:1,active:false,remembered:false};
+      if(method==='catalog') {
+        if(data.featuredPool) {
+          window.poolReads.push([data.page,data.sort||'',data.site]);
+          out.featuredPool=true; out.cards=rc.join(''); out.next=true;
+        } else {
+          out.cards=article(800,'Первый оригинальный',1,0,1,1)+article(801,'Второй оригинальный',1,0,1,1,'seria');
+          out.featured=original;out.next=false;
+        }
+        out.navigation='';
+      }
+      setTimeout(()=>this.onservicecallback?.(JSON.stringify(out)),20);
+    };
+  });
+  await page.goto(index);
+  await page.getByRole('heading',{name:'Топ фильмов VFM',exact:true}).waitFor();
+  assert.deepEqual(await page.locator('.tile').evaluateAll(x=>x.map(e=>e.getAttribute('data-key'))), ['item-800','item-801']);
+  assert.equal(await page.locator('.featured-card').count(),7);
+  const all = await page.locator('.featured-name').allTextContents();
+  for (const title of ['Клэйфейс','Рокки','Клифф Бут','Голодные игры','Дюна','Джуманджи','Ранее отобранный']) assert(all.includes(title));
+  assert(!all.includes('Мстители'));
+  const reads = await page.evaluate(()=>window.poolReads);
+  assert.deepEqual(reads,[[1,'','filmix.gg'],[2,'','filmix.gg'],[3,'','filmix.gg'],[1,'rating-desc','filmix.gg'],[2,'rating-desc','filmix.gg'],[3,'rating-desc','filmix.gg']]);
+  await page.locator('[data-key="selection-701"]').focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('heading',{name:'Клэйфейс',exact:true}).waitFor();
+  await key(page,461);
+  assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('data-key')),'selection-701');
+  assert.equal(await page.locator('.featured-card').count(),7);
+  await page.locator('[data-key="cat-s0"]').click();
+  await page.locator('[data-key="item-800"]').waitFor();
+  assert.equal(await page.locator('.featured-card').count(),0);
+  await page.locator('[data-key="cat-all"]').click();
+  await page.getByRole('heading',{name:'Топ фильмов VFM',exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.poolReads),reads);
+});

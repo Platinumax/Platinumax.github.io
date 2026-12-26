@@ -114,3 +114,17 @@ test('site syntax, destination addresses, and host-scoped cookies are validated'
   transport.updateCookies(jar, ['FILMIXNET=blocked; Domain=.filmix.gg; Path=/', 'x-a-key=allowed; Domain=.filmix.moe; Path=/'], 'filmix.moe');
   assert.deepEqual(Object.keys(jar), ['x-a-key']);
 });
+
+test('background featured failure does not switch mirrors or invalidate the main catalogue', async () => {
+  const reads = [], probes = [];
+  const api = access(createSites((host, jar, route, fields, done) => {
+    probes.push(host); done(null,200,catalogue);
+  }, memory(), host => ({catalog: (data,done) => {
+    reads.push(host); done(data.featuredPool ? {ok:false,status:503}: {ok:true});
+  }})));
+  assert.equal((await api.invoke('catalog')).site,'filmix.gg');
+  const failed = await api.invoke('catalog',{featuredPool:true,site:'filmix.gg'});
+  assert.equal(failed.status,503); assert.equal(failed.site,'filmix.gg');
+  assert.equal((await api.invoke('catalog')).site,'filmix.gg');
+  assert.deepEqual(probes,['filmix.gg']); assert.deepEqual(reads,['filmix.gg','filmix.gg','filmix.gg']);
+});
