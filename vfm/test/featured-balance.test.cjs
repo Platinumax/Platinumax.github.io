@@ -31,8 +31,7 @@ test('adaptive Balance keeps established films and all controls, rejects marked 
   const series = { ...card(10, 1, 1000, 1000, 5), section: 's7' };
   const low = card(11, 3, 49, 70, 4);
   const items = rank([...controls, established, negative, missingDate, series, low, controls[0]], null, now).items;
-  assert.deepEqual(Array.from(items, x => x.id).sort((a,b)=>a-b), [1,2,3,4,5,6,7,11]);
-  assert.equal(items[items.length - 1].id, 11);
+  assert.deepEqual(Array.from(items, x => x.id).sort((a,b)=>a-b), [1,2,3,4,5,6,7]);
 });
 test('date history affects order but not admission, changed quality or voice resets freshness', () => {
   const a = card(1, .4, 868, 390, 71), b = card(2, 2.12, 226, 253, 27);
@@ -53,12 +52,20 @@ test('ranking has a hard cap of 100, and stable deterministic ties', () => {
 
 test('reserve tiers never displace original Balance candidates and do not admit weak negative or stale cards', () => {
   const core = card(401, 87, 450, 450, 20);
-  const reserves = Array.from({length:130}, (_,i)=>card(500+i, 3, 30, 29, 3));
+  const reserves = Array.from({length:130}, (_,i)=>card(500+i, 180, 125, 130, 20));
   const negative = card(999, 1, 40, 25, 50);
-  const stale = card(998, 91, 250, 100, 1);
+  const stale = card(998, 241, 250, 180, 20);
   const sparse = card(997, 1, 30, 24, 0);
   const ranked = rank([core, ...reserves, negative, stale, sparse], {}, now).items;
   assert.equal(ranked.length,100);
   assert.equal(ranked[0].id,401);
   assert(!ranked.some(x=>x.id>=997));
+});
+
+test('expanded reserve retains strong older films and rejects low-volume filler', () => {
+  const older=card(201, 240, 100, 120, 30);
+  const weak=card(202, 90, 99, 130, 20);
+  const lowLikes=card(203, 100, 100, 99, 51);
+  const lowPositive=card(204, 105, 105, 120, 60);
+  assert.deepEqual(Array.from(rank([older, weak, lowLikes,lowPositive], null, now).items, x=>x.id),[201]);
 });

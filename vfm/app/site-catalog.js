@@ -164,9 +164,9 @@
       }
       var primary = passes(90, 200, 400, 400, .60) || passes(3, 50, 60, 30, .55) ||
           passes(14, 50, 125, 100, .70) || passes(60, 200, 200, 200, .85);
-      // Fill remaining space only after the original Balance recommendations.
-      // Reserve candidates still have a positive rating, enough votes and at least 60% likes.
-      var tier = primary ? 0 : passes(90, 50, 60, 45, .65) ? 1 : passes(90, 20, 30, 25, .60) ? 2 : -1;
+      // Keep the original fresh Balance recommendations first. Fill remaining space
+      // with stronger films over a wider time range instead of lowering vote quality.
+      var tier = primary ? 0 : passes(240, 100, 150, 100, .70) ? 1 : -1;
       if (tier >= 0) {
         pool.push({ item: item, age: Math.max(0, (now - sortDate) / day), ratio: ratio, tier: tier });
       }
@@ -188,15 +188,17 @@
     function smartFeatured(done, active) {
       var site = activeSite();
       if (!site) { done({ code: 'site_changed' }); return; }
-      var key = 'smart-featured-v2@' + site;
+      var key = 'smart-featured-v3@' + site;
       var saved = storage.get(key, null), now = Date.now();
-      var previous = saved || storage.get('smart-featured-v1@' + site, null);
-      var cached = previous && Array.isArray(previous.items) && previous.items.length && now - previous.at < 3 * day;
-      if (saved && cached && now - saved.at < featuredTTL) { done(null, { items: saved.items, cached: true }); return; }
+      var previous = saved || storage.get('smart-featured-v2@' + site, null) || storage.get('smart-featured-v1@' + site, null);
+      // Old caches may contain the rejected weak reserve; reapply current gates before fallback.
+      var cached = previous && Array.isArray(previous.items) && previous.items.length && now - previous.at < 3 * day ?
+        rankFeatured(previous.items, previous.history, now).items : [];
+      if (saved && cached.length && now - saved.at < featuredTTL) { done(null, { items: cached, cached: true }); return; }
       if (smartPending[site]) { done({ code: 'busy' }); return; }
       smartPending[site] = true;
       var currentYear = new Date(now).getUTCFullYear();
-      var firstYear = now - Date.UTC(currentYear, 0, 1) < 90 * day ? currentYear - 1 : currentYear;
+      var firstYear = now - Date.UTC(currentYear, 0, 1) < 240 * day ? currentYear - 1 : currentYear;
       var page = 1, items = [], started = now, finished = false, failed = false;
       var streams = [{ sort: '', ended: false }, { sort: 'rating-desc', ended: false }];
       function isActive() { return activeSite() === site && (!active || active()); }
@@ -206,12 +208,12 @@
         delete smartPending[site];
         if (!isActive()) { done({ code: 'site_changed' }); return; }
         var ranked = rankFeatured(items, previous && previous.history, Date.now());
-        if (ranked.items.length && (!cached || ranked.items.length >= previous.items.length)) {
+        if (ranked.items.length && (!failed || ranked.items.length >= cached.length)) {
           // A partial batch may be useful even when a later page times out, but retry sooner.
           storage.set(key, { at: Date.now() - (failed ? featuredTTL - 5 * 60 * 1000 : 0), items: ranked.items, history: ranked.history });
           done(null, { items: ranked.items, cached: false }); return;
         }
-        if (cached) { done(null, { items: previous.items, cached: true }); return; }
+        if (cached.length) { done(null, { items: cached, cached: true }); return; }
         done(error || { code: 'response' });
       }
       function next() {
@@ -238,10 +240,10 @@
               // After a reliably ordered page falls below every eligibility threshold,
               // additional pages from that stream cannot improve the selection.
               var last = result.items[result.items.length - 1];
-              if (last && stream.sort && last.votes && last.votes.signed < 20 && result.items.every(function (item, i, a) {
+              if (last && stream.sort && last.votes && last.votes.signed < 50 && result.items.every(function (item, i, a) {
                 return item.votes && (!i || a[i-1].votes.signed >= item.votes.signed);
               })) { stream.ended = true; }
-              if (last && !stream.sort && typeof last.updatedAt === 'number' && last.updatedAt < now - 90 * day &&
+              if (last && !stream.sort && typeof last.updatedAt === 'number' && last.updatedAt < now - 240 * day &&
                   result.items.every(function (item, i, a) {
                     return typeof item.updatedAt === 'number' && (!i || a[i-1].updatedAt >= item.updatedAt);
                   })) { stream.ended = true; }
