@@ -55,6 +55,15 @@ function create(send, store, sessionFor) {
     if (selected) { done(selected); return; }
     if (pending) { pending.listeners.push(done); return; }
     var list = candidates();
+    // A service may stop while a movie plays. Restore the already authorized host,
+    // rather than silently moving the user to a guest session on another mirror.
+    if (settings.mode === 'auto') {
+      var savedHost = list.filter(function (host) {
+        var session = sessionFor(host);
+        return session.hasSavedSession && session.hasSavedSession();
+      })[0];
+      if (savedHost) { selected = savedHost; revision += 1; done(savedHost); return; }
+    }
     var request = pending = { listeners: [done] };
     function finish(host) {
       pending = null;
@@ -134,9 +143,11 @@ function create(send, store, sessionFor) {
     function use(host) {
       if (!host) { respond(siteResult({ ok: false, code: 'network' })); return; }
       var at = revision;
-      sessionFor(host)[method](data, function (result) {
+      var session = sessionFor(host);
+      session[method](data, function (result) {
         if (selected !== host || at !== revision) { respond(siteResult({ ok: false, code: 'site_changed' })); return; }
-        if (switching && settings.mode === 'auto' && !result.ok && (result.code === 'network' || result.code === 'timeout' ||
+        if (switching && settings.mode === 'auto' && !(session.hasSavedSession && session.hasSavedSession()) &&
+            !result.ok && (result.code === 'network' || result.code === 'timeout' ||
             result.status === 403 || result.status >= 500)) {
           failed[host] = Date.now() + 60000;
           selected = '';

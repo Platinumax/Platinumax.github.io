@@ -1,0 +1,43 @@
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const {mkdirSync,mkdtempSync} = require('node:fs');
+const {pathToFileURL} = require('node:url');
+const {chromium}=require('playwright-core');
+const test=require('node:test');
+const {stageApp}=require('../tools/bundle-entry.cjs');
+test('voice bridge routes only fixed commands, ignores duplicate and malformed launch events',async t=>{
+  const root=path.resolve(__dirname,'../.build');mkdirSync(root,{recursive:true});
+  const stage=mkdtempSync(path.join(root,'voice-'));stageApp(stage);
+  const browser=await chromium.launch({executablePath:'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',headless:true});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1280,height:720}});
+  await page.route('http://**/*',r=>r.abort());
+  await page.route('https://**/*',r=>r.abort());
+  await page.goto(pathToFileURL(path.join(stage,'index.html')).href);
+  await page.locator('#shell').waitFor({state:'visible'});
+  let n=0;
+  async function voice(action,overrides={}){
+    const detail=Object.assign({voiceVersion:2,voiceAction:action,voiceNonce:String(Date.now())+'-'+(++n)},overrides);
+    await page.evaluate(p=>document.dispatchEvent(new CustomEvent('webOSRelaunch',{detail:p})),detail);
+    return detail;
+  }
+  await voice('vfm_search_dune');
+  assert.equal(await page.locator('[data-key="search-field"]').inputValue(),'\u0414\u044e\u043d\u0430');
+  const q=await voice('vfm_search_query',{voiceQuery:'  \u041e\u0434\u0438\u043d  \u0434\u043e\u043c\u0430  '});
+  assert.equal(await page.locator('[data-key="search-field"]').inputValue(),'\u041e\u0434\u0438\u043d \u0434\u043e\u043c\u0430');
+  await voice('vfm_search_query',{voiceQuery:'<script>alert(1)</script>'});
+  assert.equal(await page.locator('[data-key="search-field"]').inputValue(),'\u041e\u0434\u0438\u043d \u0434\u043e\u043c\u0430');
+  await voice('vfm_search_query',{voiceQuery:'',voiceNonce:q.voiceNonce});
+  assert.equal(await page.locator('[data-key="search-field"]').inputValue(),'\u041e\u0434\u0438\u043d \u0434\u043e\u043c\u0430');
+  await voice('vfm_search_query',{voiceQuery:'\u0417\u0435\u043b\u0451\u043d\u0430\u044f \u043c\u0438\u043b\u044f'});
+  assert.equal(await page.locator('[data-key="search-field"]').inputValue(),'\u0417\u0435\u043b\u0451\u043d\u0430\u044f \u043c\u0438\u043b\u044f');
+  await voice('vfm_movies');await page.locator('[data-key="cat-s0"].active').waitFor();
+  const h=await voice('vfm_history');await page.locator('[data-key="nav-history"].active').waitFor();
+  await voice('vfm_favorites');assert.equal(await page.locator('#screen h1').innerText(),'\u0418\u0437\u0431\u0440\u0430\u043d\u043d\u043e\u0435');
+  const p=await voice('vfm_series');await page.locator('[data-key="cat-s7"].active').waitFor();
+  await voice('vfm_history',{voiceNonce:p.voiceNonce});assert(await page.locator('[data-key="cat-s7"].active').isVisible());
+  await voice('vfm_history',{voiceVersion:1});assert(await page.locator('[data-key="cat-s7"].active').isVisible());
+  await voice('arbitrary_shell');assert(await page.locator('[data-key="cat-s7"].active').isVisible());
+  await voice('vfm_seek30_forward');assert(await page.locator('[data-key="cat-s7"].active').isVisible());
+  await voice('vfm_search',{voiceNonce:'bad'});assert(await page.locator('[data-key="cat-s7"].active').isVisible());
+});

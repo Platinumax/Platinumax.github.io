@@ -128,3 +128,21 @@ test('background featured failure does not switch mirrors or invalidate the main
   assert.equal((await api.invoke('catalog')).site,'filmix.gg');
   assert.deepEqual(probes,['filmix.gg']); assert.deepEqual(reads,['filmix.gg','filmix.gg','filmix.gg']);
 });
+
+test('after idle restart an authorized host stays selected through network failures', async () => {
+  const probes = [], reads = [];
+  const sessions = Object.fromEntries(hosts.builtIn.map(host => [host, {
+    hasSavedSession: () => host === 'filmix.moe',
+    status: (data, done) => done({ok:true, active:host === 'filmix.moe', remembered:host === 'filmix.moe'}),
+    catalog: (data, done) => {reads.push(host); done({ok:false, status:503});}
+  }]));
+  const api = access(createSites((host, jar, path, fields, done) => {
+    probes.push(host); done(null,200,catalogue);
+  }, memory(), host => sessions[host]));
+  assert.equal((await api.invoke('status')).site, 'filmix.moe');
+  assert.equal((await api.invoke('catalog')).site, 'filmix.moe');
+  assert.equal((await api.invoke('status')).active,true);
+  assert.deepEqual(probes,[]);
+  assert.deepEqual(reads,['filmix.moe']);
+  assert.equal((await api.settings({action:'select', mode:'manual', host:'filmix.gg'})).site,'filmix.gg');
+});

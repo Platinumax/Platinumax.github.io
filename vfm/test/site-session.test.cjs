@@ -132,3 +132,26 @@ test('a restarted webOS service revalidates its saved session before requesting 
   assert.equal(reply.code, 'locked');
   assert.deepEqual(routes, ['/film/', route, '/api/movies/player-data']);
 });
+
+test('temporary 403 during restore cannot erase valid saved cookies', async () => {
+  const saved = cookieJar();
+  updateCookies(saved, authCookies);
+  let failed = true, removes = 0;
+  const api = createSession((jar, route, fields, reply) => {
+    if (failed) {
+      updateCookies(jar, ['dle_hash=; Path=/; Max-Age=0']);
+      reply(null, 403, 'Gateway unavailable');
+    } else {
+      assert(authenticated(jar));
+      reply(null, 200, accountPage);
+    }
+  }, { read: () => saved, write: () => true, remove: () => { removes++; return true; } });
+  const status = () => new Promise(resolve => api.status({}, resolve));
+  const outage = await status();
+  assert.equal(outage.code, 'http');
+  assert.equal(outage.remembered, true);
+  assert.equal(removes, 0);
+  assert(api.hasSavedSession());
+  failed = false;
+  assert.equal((await status()).active, true);
+});

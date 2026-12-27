@@ -31,9 +31,10 @@ function create(send, store, site) {
   function check(cookies, done) {
     send(cookies, '/film/', null, function (error, status, body) {
       if (error) { done(error.message === 'timeout' ? 'timeout' : 'network'); return; }
-      if (status === 401 || status === 403 || !transport.authenticated(cookies)) { done('signin', status); return; }
+      if (status === 401) { done('signin', status); return; }
+      // Temporary mirror errors (including a gateway/challenge 403) do not prove logout.
       if (status !== 200) { done('http', status); return; }
-      if (readProfile.isGuest(body)) { done('signin', status); return; }
+      if (readProfile.isGuest(body) || !transport.authenticated(cookies)) { done('signin', status); return; }
       var profile = readProfile(body, site);
       done(profile ? '' : 'response', status, profile);
     });
@@ -118,6 +119,7 @@ function create(send, store, site) {
   }
 
   return {
+    hasSavedSession: function () { return transport.authenticated(jar); },
     signIn: signIn,
     rating: vote,
     catalog: function (data, respond) {
@@ -206,10 +208,13 @@ function create(send, store, site) {
         respond(report(true)); return;
       }
       busy = true;
-      check(jar, function (code, status, profile) {
+      // Commit cookie updates only after a successful authenticated response.
+      var candidate = transport.cookieJar(jar);
+      check(candidate, function (code, status, profile) {
         busy = false;
         if (code === 'signin') { remove(); }
         if (!code) {
+          jar = candidate;
           active = true;
           activeProfile = profile;
           remembered = store.write(jar);

@@ -54,14 +54,18 @@
         var previous = site;
         if (result && result.siteVersion) { revision = result.siteVersion; }
         if (result && result.settings) { settings = result.settings; }
-        if (result && typeof result.site === 'string') { site = result.site; }
+        if (result && typeof result.site === 'string' && (result.site || !error || !site)) { site = result.site; }
         else if (!site && !error && method === 'status') { site = 'filmix.gg'; }
         if (previous !== site) {
           siteState = 'guest'; siteRemembered = false; siteProfile = null; profileVersion += 1; siteDiagnostic = '';
         }
         if (result && typeof result.active === 'boolean' && method !== 'profile') {
           siteRemembered = result.remembered === true;
-          siteState = result.active === true ? 'active' : siteRemembered ? 'saved' : 'guest';
+          // A restarted service may know the saved cookies but not have checked
+          // its in-memory profile yet. Do not turn that into an apparent logout.
+          if (siteState !== 'active' || result.active || !siteRemembered || method === 'status' || method === 'logout') {
+            siteState = result.active === true ? 'active' : siteRemembered ? 'saved' : 'guest';
+          }
         }
         if (method === 'status' || method === 'signIn' && !error || method === 'logout' && !error) { profileAfter(method, error); }
         var status = result && result.status;

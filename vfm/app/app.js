@@ -153,7 +153,8 @@
 
   function back() {
     if (choicePopup) { closeChoices(true); return; }
-    if (activePlayer) { stopPlayer(); }
+    var leavingPlayback = !!activePlayer;
+    if (leavingPlayback) { stopPlayer(); }
     var previous = stack.pop();
     if (!previous) {
       enter({ name: 'exit' });
@@ -163,6 +164,7 @@
     render(previous.key);
     shell.scrollTop = previous.y;
     if (shell.contains(document.activeElement)) { reveal(document.activeElement); }
+    if (leavingPlayback && api.supportsSite && api.remembered()) { restoreSession(true); }
   }
 
   function tab(name) {
@@ -220,6 +222,7 @@
     if (view.name === 'collections') { showCollections(); }
     if (view.name === 'details') { showDetails(); }
     if (view.name === 'history') { showHistory(); }
+    if (view.name === 'voice-favorites') { showVoiceFavorites(); }
     if (view.name === 'diagnostics') { showDiagnostics(); }
     if (view.name === 'trace') { showTrace(); }
     if (view.name === 'examples') { showExamples(); }
@@ -1131,6 +1134,13 @@
     choice.quality = preferred(qualities, choice.quality === undefined ? preferredQuality : choice.quality);
     var source = track.sources.filter(function (item) { return qualityKey(item) === choice.quality; })[0];
     var record = findHistory(item, track);
+    if (current.voiceResumeKey) {
+      var wanted = current.voiceResumeKey;
+      current.voiceResumeKey = null;
+      if (record && record.key === wanted && !record.done && record.position >= 5 && source) {
+        window.setTimeout(function () { if (view === current) { play(item, track, source, record.position); } }, 0);
+      }
+    }
 
     function picker(label, name, values, stringify) {
       var section = el('div', 'picker', null, container);
@@ -1176,8 +1186,31 @@
     return (minutes > 59 ? Math.floor(minutes / 60) + ':' + pad(minutes % 60) : minutes) + ':' + pad(number % 60);
   }
 
+  function voiceFavorites() {
+    return core.list(storage.get('voiceFavorites', [])).filter(function (item) {
+      return item && typeof item.title === 'string' && item.id;
+    });
+  }
+  function voiceSaveFavorite() {
+    var item = activePlayer ? activePlayer.view.item : view.name === 'details' ? view.item : null;
+    if (!item || !item.id || typeof item.title !== 'string' || item.example) { return false; }
+    var favorites = voiceFavorites().filter(function (entry) { return String(entry.id) !== String(item.id); });
+    var saved = { id: item.id, title: item.title, original: item.original, page: item.page,
+      poster: item.poster, year: item.year, series: !!item.series, genres: core.list(item.genres) };
+    favorites.unshift(saved);
+    storage.set('voiceFavorites', favorites.slice(0, 100));
+    log('VOICE', 'Favorite stored locally');
+    return true;
+  }
+  function showVoiceFavorites() {
+    title('Избранное', 'Локально на этом ТВ');
+    var items = voiceFavorites();
+    if (!items.length) { notice(screen, 'Пока нет избранных фильмов.'); }
+    else { renderTiles(items); }
+  }
   function showHistory() {
     title('История', 'Позиция сохраняется на этом телевизоре.');
+    button(screen, 'voice-favorites', 'Избранное', function () { tab('voice-favorites'); });
     var recent = history().filter(function (entry) {
       return entry && entry.item && typeof entry.item.title === 'string';
     });
@@ -1696,6 +1729,18 @@
       return true;
     };
     player.step = function (direction) { seek(direction * seekStep); };
+    player.voiceSeek = function (seconds) {
+      if (player.ready && (seconds === 30 || seconds === -30)) { seek(seconds); }
+    };
+    player.voiceNext = function () {
+      if (next && player.ready) { stopAutoplay(); playNext(false); }
+    };
+    player.voiceNextAudio = function () {
+      if (voices.length < 2 || !player.ready) { return; }
+      var index = (voices.indexOf(current.track) + 1) % voices.length;
+      var track = voices[index];
+      replaceVideo(track, sameQuality(track, current.source) || lowerQuality(track, current.source) || track.sources[0], position(), 'player-voice');
+    };
     player.timelineKey = function (key) {
       if (timeline.disabled || (timelineHold && timelineHold.key === key)) { return; }
       stopTimelineHold();
@@ -2095,6 +2140,60 @@
     }
     return null;
   }
+
+  var lastVoiceNonce = null;
+  var voiceActions = {
+    vfm_seek30_forward: true, vfm_seek30_back: true, vfm_next: true, vfm_voice: true,
+    vfm_movies: true, vfm_series: true, vfm_history: true, vfm_resume: true,
+    vfm_search: true, vfm_search_dune: true, vfm_search_query: true, vfm_favorite_add: true, vfm_favorites: true
+  };
+  function handleVoiceLaunch(event) {
+    var p = event && event.detail;
+    if (typeof p === 'string') { try { p = JSON.parse(p); } catch (error) { return; } }
+    if (!p || p.voiceVersion !== 2 || !Object.prototype.hasOwnProperty.call(voiceActions, p.voiceAction) ||
+        typeof p.voiceNonce !== 'string' || !/^[0-9]{10,14}-[0-9]{1,10}$/.test(p.voiceNonce) || p.voiceNonce === lastVoiceNonce) { return; }
+    var action = p.voiceAction;
+    var voiceQuery = '';
+    if (action === 'vfm_search_query') {
+      if (typeof p.voiceQuery !== 'string' || p.voiceQuery.length > 96) { return; }
+      voiceQuery = p.voiceQuery.trim().replace(/\s+/g, ' ');
+      if (!/^[A-Za-z\u0400-\u04ff0-9][A-Za-z\u0400-\u04ff0-9 -]{0,95}$/.test(voiceQuery)) { return; }
+    }
+    lastVoiceNonce = p.voiceNonce;
+    if (action === 'vfm_seek30_forward' || action === 'vfm_seek30_back') {
+      if (activePlayer) { activePlayer.voiceSeek(action === 'vfm_seek30_forward' ? 30 : -30); }
+      return;
+    }
+    if (action === 'vfm_next') { if (activePlayer) { activePlayer.voiceNext(); } return; }
+    if (action === 'vfm_voice') { if (activePlayer) { activePlayer.voiceNextAudio(); } return; }
+    if (action === 'vfm_favorite_add') { voiceSaveFavorite(); return; }
+    if (action === 'vfm_resume' && activePlayer) {
+      if (activePlayer.video.paused && !activePlayer.ended) { activePlayer.toggle(); } return;
+    }
+    if (activePlayer) { stopPlayer(); }
+    if (action === 'vfm_movies' || action === 'vfm_series') {
+      enter({ name: 'catalog', page: 1, category: action === 'vfm_movies' ? 's0' : 's7', genre: '', query: '' }); return;
+    }
+    if (action === 'vfm_history') { tab('history'); return; }
+    if (action === 'vfm_favorites') { tab('voice-favorites'); return; }
+    if (action === 'vfm_search_query') {
+      enter({ name: 'search', page: 1, category: '', genre: '', query: voiceQuery });
+      return;
+    }
+    if (action === 'vfm_search' || action === 'vfm_search_dune') {
+      enter({ name: 'search', page: 1, category: '', genre: '', query: action === 'vfm_search_dune' ? 'Дюна' : '' });
+      return;
+    }
+    if (action === 'vfm_resume') {
+      var last = history().filter(function (entry) { return entry && entry.item && !entry.done && entry.position >= 5; })[0];
+      if (!last) { tab('history'); return; }
+      details(last.item, last);
+      view.voiceResumeKey = last.key;
+      render();
+    }
+  }
+  document.addEventListener('webOSLaunch', handleVoiceLaunch);
+  document.addEventListener('webOSRelaunch', handleVoiceLaunch);
 
   document.addEventListener('keydown', function (event) {
     var key = event.keyCode || event.which;

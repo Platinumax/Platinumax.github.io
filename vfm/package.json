@@ -1,8 +1,10 @@
 {
   "name": "vfm-webos",
-  "version": "0.1.31",
+  "version": "0.1.34",
   "private": true,
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "test": "node --test test/*.test.cjs",
     "test:browser": "node --test test/browser.cjs",
