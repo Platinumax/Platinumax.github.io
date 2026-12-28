@@ -263,3 +263,14 @@ test('quality cap ranks Ultra+ separately, chooses nearest lower and never silen
   assert.equal(core.preferredQuality([0],480),0);
   assert.equal(core.qualityCap('bad'),1080);
 });
+
+
+test('detailed synopsis retains nested paragraphs and content beyond 2200 characters',()=>{
+  const long='Фрагмент '+ 'текст '.repeat(600);
+  const html='<div class="full-story">Начало<div>Вложенный абзац.</div>'+long+' Конец.</div><div>Не описание.</div>';
+  const result=filmix.synopsisText(html);
+  assert(result.startsWith('Начало Вложенный абзац.'));
+  assert(result.endsWith('Конец.'));
+  assert(result.length>2200);
+  assert(!result.includes('Не описание.'));
+});

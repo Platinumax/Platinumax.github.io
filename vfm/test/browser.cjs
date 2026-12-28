@@ -526,6 +526,10 @@ test('Down reveals cards, appends one page at a time and Back restores scroll an
   for (let i = 0; i < 3; i += 1) await page.keyboard.press('ArrowDown');
   assert(await page.evaluate(() => document.getElementById('shell').scrollTop > 450));
   assert(await page.evaluate(() => document.activeElement.getBoundingClientRect().bottom <= window.innerHeight));
+  assert(await page.evaluate(() => {
+    const bar=document.getElementById('topbar').getBoundingClientRect(), shell=document.getElementById('shell').getBoundingClientRect();
+    return bar.top===0 && Math.abs(shell.top-bar.bottom)<=1 && document.activeElement.getBoundingClientRect().top>=bar.bottom;
+  }), 'fixed header does not obscure focused card');
   await page.waitForFunction(() => document.querySelectorAll('.tile').length === 35);
   assert.deepEqual(calls, [1, 2]);
   assert.equal(await byKey('item-18').count(), 1);
@@ -1184,7 +1188,7 @@ test('detail genre and world premiere from full card; voting after playback pres
   await page.route('https://**/*', route => route.abort());
   await page.route('https://filmix.gg/film/drama/501-regression.html', route => route.fulfill({
     headers: {'access-control-allow-origin':'*','content-type':'text/html; charset=utf-8'},
-    body: '<div class="full-story">Тестовое описание</div><time class="date">16 дек 2026</time>' +
+    body: '<div class="full-story">Полное описание: <div>вторая часть сюжета.</div> Последний абзац.</div><time class="date">16 дек 2026</time>' +
       '<div class="item category"><span class="label">Жанр:</span> <span class="item-content"><span><a itemprop="genre" href="/film/drama/">Драмы</a></span></span></div>' +
       '<div class="item category"><span class="label">Показ Мир:</span> <span class="item-content">15 декабря 2026</span></div>' +
       '<div class="item category"><span class="label">В ролях:</span> <span class="item-content"><span>Деннис Куэйд,</span> <span>Жан Рено</span></span></div>' +
@@ -1206,7 +1210,7 @@ test('detail genre and world premiere from full card; voting after playback pres
         const method = uri.split('/').pop(); const data=JSON.parse(raw);
         let response = {returnValue:true, ok:true, active:true, remembered:true, site:'filmix.gg'};
         if (method === 'profile') response.profile = {name:'test-account',plan:'pro_plus'};
-        if (method === 'catalog') response.cards = '<article class="shortstory" data-id="501"><h2 class="name"><a href="/film/drama/501-regression.html">Тест карточки</a></h2><span class="item year">2026</span></article>';
+        if (method === 'catalog') response.cards = '<article class="shortstory" data-id="501"><h2 class="name"><a href="/film/drama/501-regression.html">Тест карточки</a></h2><span class="item year">2026</span><p itemprop="description">Укороченный текст из каталога.</p></article>';
         if (method === 'videos') { window.videoReads++; response.tracks = [{season:0,episode:0,voice:'Дубляж',sources:[{quality:480,url:'https://media.example/test.mp4'}]}]; }
         if (method === 'rating') { if (data.direction===1) voted=true; response.direction=voted?1:0; response.votes={likes:voted?5:4,dislikes:1}; }
         setTimeout(() => this.onservicecallback?.(JSON.stringify(response)), method==='rating' && data.direction===1 ? 650 : 15);
@@ -1223,6 +1227,11 @@ test('detail genre and world premiere from full card; voting after playback pres
   await page.getByText('Мировая премьера: 15 декабря 2026',{exact:true}).waitFor();
   assert.equal(await page.getByText('Деннис Куэйд, Жан Рено',{exact:true}).isVisible(),false);
   await k('detail-more').click();
+  assert.equal(await page.locator('.full-description').textContent(),'Полное описание: вторая часть сюжета. Последний абзац.');
+  assert(await k('detail-more').evaluate(node => {
+    const style=getComputedStyle(node,'::after');
+    return style.content==='""' || style.content==="''";
+  }));
   await page.getByText('Деннис Куэйд, Жан Рено',{exact:true}).waitFor();
   await page.getByText('Бабак Наджафи',{exact:true}).waitFor();
   await k('detail-more').focus();

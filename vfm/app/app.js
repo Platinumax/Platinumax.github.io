@@ -132,6 +132,8 @@
   }
 
   function reveal(node) {
+    // Navigation lives in a fixed header, not in the scrolling content area.
+    if (topbar.contains(node)) { return; }
     var parent = node.parentNode;
     while (parent && parent !== shell) {
       if (parent.hasAttribute && parent.hasAttribute('data-scroll-region')) {
@@ -174,6 +176,10 @@
     enter({ name: name, page: 1, category: '', genre: '', query: '' });
   }
 
+  function syncHeader() {
+    shell.style.top = view.name === 'player' ? '0px' : (topbar.offsetHeight || 77) + 'px';
+  }
+
   function renderChrome() {
     topbar.textContent = '';
     footer.textContent = '';
@@ -187,6 +193,7 @@
       button(nav, 'nav-' + item[0], item[1], function () { tab(item[0]); }, style || 'nav-item');
     });
     refreshAccountChrome();
+    syncHeader();
     footer.appendChild(buildLabel);
     el('span', '', 'Стрелки — выбор     ·     OK — открыть     ·     Back — назад', footer);
   }
@@ -199,6 +206,7 @@
     account.removeAttribute('aria-label');
     if (state !== 'active') {
       account.textContent = state === 'guest' ? 'Войти в Filmix' : state === 'restoring' ? 'Проверяем сеанс…' : 'Проверить сеанс';
+      syncHeader();
       return;
     }
     var profile = api.profile();
@@ -210,6 +218,7 @@
       el('span', 'account-plan account-badge', profile.plan === 'pro_plus' ? 'PRO+' : 'PRO', account)
         .setAttribute('data-plan', profile.plan);
     } else { el('span', 'account-plan', ' · ' + profile.subscription, account); }
+    syncHeader();
   }
 
   function render(key) {
@@ -1110,7 +1119,7 @@
         control.setAttribute('title', label);
         voteIcon(control, direction);
         el('b', 'vote-total', counts ? String(amount) : '—', control);
-        if (selected) { el('b', 'vote-selected', '✓', control).setAttribute('aria-hidden', 'true'); }
+        if (selected) { el('b', 'vote-selected', '', control).setAttribute('aria-hidden', 'true'); }
         control.setAttribute('aria-pressed', String(selected));
         control.setAttribute('aria-disabled', String(!!current.voteWaiting));
       });
@@ -1154,7 +1163,7 @@
     current.detailGenres.hidden = !genres;
     current.detailPremiere.textContent = item.premiere ? 'Мировая премьера: ' + item.premiere : '';
     current.detailPremiere.hidden = !item.premiere;
-    var description = item.description || current.description || '';
+    var description = current.description || item.description || '';
     current.detailDescription.textContent = description;
     current.detailDescription.hidden = !description;
     current.detailMore.hidden = !facts.length && !description && !item.original;
@@ -2410,6 +2419,7 @@
     if (activePlayer && activePlayer.releaseTimelineKey(event.keyCode || event.which)) { event.preventDefault(); }
   });
   window.addEventListener('blur', function () { if (activePlayer) { activePlayer.cancelSeek(); } });
+  window.addEventListener('resize', function () { syncHeader(); });
 
   window.addEventListener('pagehide', function () {
     if (activePlayer) { activePlayer.stopAutoplay(); savePosition(activePlayer, activePlayer.ended); }
@@ -2430,6 +2440,7 @@
   boot.refresh = refreshDiagnostics;
   render();
   boot.ready();
+  syncHeader();
   ensureFocus('cat-all');
   window.setTimeout(function () {
     if (api.initializeSite && api.account() === 'guest') {

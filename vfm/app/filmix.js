@@ -273,9 +273,17 @@
   }
 
   function synopsisText(body) {
-    var match = /<div\s+class=["']full-story["'][^>]*>([\s\S]*?)<\/div\s*>/i.exec(body);
+    var match = /<div\b[^>]*\bclass=["'][^"']*\bfull-story\b[^"']*["'][^>]*>/i.exec(body);
     if (!match) { return ''; }
-    return plainText(match[1], 2200);
+    // Match the enclosing div, preserving paragraphs and nested divs.
+    var start = match.index + match[0].length;
+    var tags = /<\/?div\b[^>]*>/gi, depth = 1, tag;
+    tags.lastIndex = start;
+    while ((tag = tags.exec(body))) {
+      depth += /^<\//.test(tag[0]) ? -1 : 1;
+      if (!depth) { return plainText(body.slice(start, tag.index), 16000); }
+    }
+    return '';
   }
 
   function plainText(markup, limit) {
