@@ -25,6 +25,7 @@
   var choicePopup = null;
   var seekSteps = [1, 5, 10, 30, 60];
   var seekStep = storage.get('seekStep', 10);
+  var preferredQualityCap = core.qualityCap(storage.get('preferredQuality', 1080));
   var timelineHoldSteps = [60, 120, 240, 420];
   var timelineHoldDelay = 350;
   var timelineHoldInterval = 250;
@@ -231,7 +232,8 @@
     if (view.name === 'player') { showPlayer(); }
     if (view.name === 'exit') { showExit(); }
     if (!choicePopup) { ensureFocus(key || (view.name === 'catalog' ? 'cat-all' : view.name === 'player' ? 'toggle' :
-      view.name === 'collections' ? 'collection-' + (view.kind === 'playlist' ? 'back' : view.kind) : '')); }
+      view.name === 'collections' ? 'collection-' + (view.kind === 'playlist' ? 'back' : view.kind) :
+      view.name === 'details' ? 'watch' : '')); }
   }
 
   function catalogLoad(page, replace, start) {
@@ -743,7 +745,7 @@
     if (!options.length) { return; }
     if (activePlayer) { activePlayer.stopAutoplay(); }
     var backdrop = el('div', node.choiceAbove ? 'choice-backdrop choice-above' : 'choice-backdrop', null, document.body);
-    var panel = el('section', 'choice-panel', null, backdrop);
+    var panel = el('section', 'choice-panel' + (view.name === 'details' || node.getAttribute('data-key') === 'preferred-quality' ? ' choice-tv' : ''), null, backdrop);
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-labelledby', 'choice-title');
     panel.setAttribute('aria-modal', 'true');
@@ -986,7 +988,7 @@
 
   function details(item, resume) {
     enter({ name: 'details', item: item, votes: item.votes, choice: resume ? {
-      season: resume.season, episode: resume.episode, voice: resume.voice, quality: resume.quality
+      season: resume.season, episode: resume.episode, voice: resume.voice, quality: resume.quality, qualityExplicit: true
     } : {} });
   }
 
@@ -1007,11 +1009,15 @@
     var current = view;
     current.waiting = true; current.error = null; current.tracks = null;
     render(focusKey());
+    var loadingFocus = focusKey();
     api.videos(current.item.id, function (error, tracks) {
       current.waiting = false;
       current.error = error || (Array.isArray(tracks) ? null : { code: 'response' });
       current.tracks = current.error ? null : tracks;
-      if (view === current) { render(focusKey()); }
+      if (view === current) {
+        var key = focusKey();
+        render(!current.error && key === loadingFocus && (key === 'detail-more' || key === 'retry-media' || !key) ? 'watch' : key);
+      }
     }, current.item);
   }
 
@@ -1026,6 +1032,7 @@
   function qualityLabel(key) {
     if (key === '1080-ultra') { return '1080p Ultra+'; }
     if (key === 2160) { return '4K UHD'; }
+    if (key === 1440) { return '2K (1440p)'; }
     return key ? key + 'p' : 'По потоку';
   }
 
@@ -1045,20 +1052,46 @@
     }
   }
 
+  function voteBar(row, counts) {
+    if (!counts || typeof counts.likes !== 'number' || typeof counts.dislikes !== 'number' ||
+        !isFinite(counts.likes) || !isFinite(counts.dislikes) || counts.likes < 0 || counts.dislikes < 0) { return; }
+    var sum = counts.likes + counts.dislikes;
+    var pct = sum ? Math.round(100 * counts.likes / sum) : 0;
+    var bar = el('div', 'vote-bar', null, row);
+    bar.setAttribute('role', 'img');
+    if (!sum) { bar.setAttribute('data-empty', 'true'); }
+    bar.setAttribute('aria-label', sum ? pct + '% положительных, ' + (100 - pct) + '% отрицательных' : 'Нет голосов');
+    el('div', 'vote-bar-good', null, bar).style.width = (sum ? pct : 0) + '%';
+    el('div', 'vote-bar-bad', null, bar).style.width = (sum ? 100 - pct : 0) + '%';
+    var values = el('div', 'vote-bar-values', null, bar);
+    if (sum) { el('b', '', pct + '%', values); el('b', '', (100 - pct) + '%', values); }
+    else { el('b', '', 'Нет голосов', values); }
+  }
+
+  function voteIcon(parent, direction) {
+    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('class', 'vote-icon' + (direction < 0 ? ' vote-icon-down' : ''));
+    svg.setAttribute('aria-hidden', 'true');
+    var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'M2 10h4v12H2zM8 10l6-8c1-1 3 0 3 2l-1 5h4c2 0 3 1 3 3l-2 8c-.4 1.3-1.2 2-3 2H8z');
+    path.setAttribute('fill', 'currentColor'); svg.appendChild(path); parent.appendChild(svg);
+  }
+
   function showRating(current, container) {
     var item = current.item;
     var counts = current.votes;
     var hasWebsite = api.rate && item.page && !item.example;
     var signedIn = hasWebsite && api.account() === 'active' && api.profile().website;
     if (!counts && !hasWebsite) { return; }
-    var row = el('div', 'row filmix-votes', null, container);
+    var row = el('div', 'row filmix-votes detail-votes', null, container);
+    voteBar(row, counts);
     if (signedIn) {
       [1, -1].forEach(function (direction) {
         var key = direction === 1 ? 'vote-like' : 'vote-dislike';
         var label = direction === 1 ? 'Лайк' : 'Дизлайк';
         var amount = counts && counts[direction === 1 ? 'likes' : 'dislikes'];
         var selected = current.voteDirection === direction;
-        var control = button(row, key, label + (counts ? ' · ' + amount : ''), function () {
+        var control = button(row, key, '', function () {
           if (current.voteWaiting) { return; }
           if (selected) { current.voteNotice = 'Этот голос уже учтён.'; refreshRating(current); return; }
           current.voteWaiting = true;
@@ -1073,6 +1106,11 @@
             refreshRating(current);
           });
         }, 'button vote-button secondary ' + (direction === 1 ? 'vote-positive' : 'vote-negative'));
+        control.setAttribute('aria-label', label + (counts ? ' · ' + amount : ''));
+        control.setAttribute('title', label);
+        voteIcon(control, direction);
+        el('b', 'vote-total', counts ? String(amount) : '—', control);
+        if (selected) { el('b', 'vote-selected', '✓', control).setAttribute('aria-hidden', 'true'); }
         control.setAttribute('aria-pressed', String(selected));
         control.setAttribute('aria-disabled', String(!!current.voteWaiting));
       });
@@ -1103,7 +1141,12 @@
 
   function updateDetailText(current) {
     var item = current.item;
-    var meta = [item.original, item.year].filter(Boolean).join(' · ');
+    var facts = core.list(item.facts);
+    function factValue(key) {
+      var fact = facts.filter(function (entry) { return entry && entry.label === key; })[0];
+      return fact ? fact.value : '';
+    }
+    var meta = [item.year, factValue('Продолжительность'), factValue('Возрастной рейтинг (MPAA)') || factValue('Возрастной рейтинг')].filter(Boolean).join(' · ');
     current.detailMeta.textContent = meta;
     current.detailMeta.hidden = !meta;
     var genres = core.list(item.genres).join(', ');
@@ -1114,12 +1157,17 @@
     var description = item.description || current.description || '';
     current.detailDescription.textContent = description;
     current.detailDescription.hidden = !description;
-    var facts = core.list(item.facts);
-    current.detailMore.hidden = !facts.length;
+    current.detailMore.hidden = !facts.length && !description && !item.original;
     current.detailMoreButton.textContent = current.moreDetails ? 'Свернуть подробности' : 'Подробнее о фильме';
     current.detailMoreButton.setAttribute('aria-expanded', String(!!current.moreDetails));
     current.detailFacts.hidden = !current.moreDetails;
     current.detailFacts.textContent = '';
+    if (description) { el('p', 'full-description', description, current.detailFacts); }
+    if (item.original && !facts.some(function (fact) { return fact && fact.label === 'Оригинальное название'; })) {
+      var original = el('div', 'detail-fact', null, current.detailFacts);
+      el('span', 'fact-label', 'Оригинальное название', original);
+      el('span', 'fact-value', item.original, original);
+    }
     facts.slice(0, 20).forEach(function (fact) {
       if (!fact || typeof fact.label !== 'string' || typeof fact.value !== 'string') { return; }
       var row = el('div', 'detail-fact', null, current.detailFacts);
@@ -1131,8 +1179,16 @@
   function showDetails() {
     var current = view;
     var item = current.item;
-    var container = el('section', 'details', null, screen);
-    poster(item, el('div', 'detail-poster', null, container));
+    var page = el('section', 'details', null, screen);
+    var hero = el('div', 'detail-hero', null, page);
+    if (item.poster) {
+      var backdrop = el('div', 'detail-backdrop', null, hero);
+      var art = el('img', '', null, backdrop); art.alt = '';
+      art.onerror = function () { if (art.parentNode) { art.parentNode.removeChild(art); } };
+      art.src = item.poster;
+    }
+    poster(item, el('div', 'detail-poster', null, hero));
+    var container = el('div', 'detail-content', null, hero);
     el('h1', '', item.title, container);
     current.detailMeta = el('p', 'meta', '', container);
     current.detailGenres = el('p', 'meta detail-genres', '', container);
@@ -1140,7 +1196,7 @@
     current.ratingRegion = el('div', 'rating-region', null, container);
     showRating(current, current.ratingRegion);
     current.detailDescription = el('p', 'description', '', container);
-    current.detailMore = el('section', 'detail-more', null, container);
+    current.detailMore = el('section', 'detail-more', null, page);
     current.detailMoreButton = button(current.detailMore, 'detail-more', 'Подробнее о фильме', function () {
       current.moreDetails = !current.moreDetails;
       updateDetailText(current);
@@ -1170,16 +1226,17 @@
     if (!current.tracks && !current.waiting && !current.error) {
       window.setTimeout(function () { if (view === current && !current.tracks && !current.waiting && !current.error) { loadDetails(); } }, 0);
     }
-    if (current.waiting) { notice(container, 'Получаем доступные озвучки и качество…'); }
+    var mediaFeedback = el('div', 'detail-feedback', null, container);
+    if (current.waiting) { notice(mediaFeedback, 'Получаем доступные озвучки и качество…'); }
     if (current.error) {
-      notice(container, message(current.error), true);
-      button(container, 'retry-media', 'Повторить', loadDetails, 'button primary');
-      if (api.account() !== 'active') { button(container, 'sign-in-details', 'Войти в Filmix', function () { tab('account'); }); }
+      notice(mediaFeedback, message(current.error), true);
+      button(mediaFeedback, 'retry-media', 'Повторить', loadDetails, 'button primary');
+      if (api.account() !== 'active') { button(mediaFeedback, 'sign-in-details', 'Войти в Filmix', function () { tab('account'); }); }
     }
     if (!current.tracks) { return; }
     if (!current.tracks.length) {
-      notice(container, 'Filmix не выдал доступных HTTPS-источников для этого видео.');
-      if (api.account() !== 'active') { button(container, 'sign-in-details', 'Войти в Filmix', function () { tab('account'); }); }
+      notice(mediaFeedback, 'Filmix не выдал доступных HTTPS-источников для этого видео.');
+      if (api.account() !== 'active') { button(mediaFeedback, 'sign-in-details', 'Войти в Filmix', function () { tab('account'); }); }
       return;
     }
 
@@ -1195,8 +1252,10 @@
     choice.voice = preferred(voices, choice.voice);
     var track = options.filter(function (item) { return item.voice === choice.voice; })[0];
     var qualities = track.sources.map(qualityKey);
-    var preferredQuality = qualities.filter(function (quality) { return typeof quality === 'number' && quality > 0 && quality <= 1080; })[0];
-    choice.quality = preferred(qualities, choice.quality === undefined ? preferredQuality : choice.quality);
+    if (!choice.qualityExplicit || qualities.indexOf(choice.quality) === -1) {
+      choice.qualityExplicit = false;
+      choice.quality = core.preferredQuality(qualities, preferredQualityCap);
+    }
     var source = track.sources.filter(function (item) { return qualityKey(item) === choice.quality; })[0];
     var record = findHistory(item, track);
     if (current.voiceResumeKey) {
@@ -1207,33 +1266,40 @@
       }
     }
 
+    var selectors = el('div', 'row detail-selectors', null, container);
+    container.insertBefore(selectors, current.detailDescription);
     function picker(label, name, values, stringify) {
-      var section = el('div', 'picker', null, container);
-      el('h2', '', label, section);
-      var row = el('div', 'row', null, section);
-      values.forEach(function (value, index) {
-        button(row, name + '-' + index, stringify(value), function () {
-          choice[name] = value;
-          if (name === 'season') { delete choice.episode; }
-          if (name !== 'quality') { delete choice.quality; }
-          render(focusKey());
-        }, 'chip' + (value === choice[name] ? ' active' : ''));
+      var selected = values.indexOf(choice[name]);
+      var choices = values.map(function (value, index) { return [String(index), stringify(value)]; });
+      if (selected < 0) { choices.unshift(['', 'Выберите качество']); }
+      var field = selectField(selectors, 'detail-' + name, label, choices, selected < 0 ? '' : String(selected));
+      if (selected < 0) { field.options[0].disabled = true; }
+      field.setAttribute('aria-label', label);
+      field.addEventListener('change', function () {
+        var index = Number(field.value);
+        if (field.value === '' || index < 0 || index >= values.length) { return; }
+        choice[name] = values[index];
+        if (name === 'season') { delete choice.episode; }
+        if (name === 'quality') { choice.qualityExplicit = true; }
+        else { delete choice.quality; choice.qualityExplicit = false; }
+        render('detail-' + name);
       });
     }
 
     var row = el('div', 'row detail-playback', null, container);
-    container.insertBefore(row, current.detailDescription);
+    container.insertBefore(row, current.ratingRegion);
     if (record && !record.done && record.position >= 5) {
-      button(row, 'resume', 'Продолжить с ' + clock(record.position), function () { play(item, track, source, record.position); }, 'button primary');
+      button(row, 'resume', 'Продолжить с ' + clock(record.position), function () { if (source) { play(item, track, source, record.position); } }, 'button primary').disabled = !source;
     }
     button(row, 'watch', record && !record.done && record.position >= 5 ? 'С начала' : 'Смотреть', function () {
-      play(item, track, source, 0);
-    }, 'button' + (record && !record.done && record.position >= 5 ? ' secondary' : ' primary'));
+      if (source) { play(item, track, source, 0); }
+    }, 'button' + (record && !record.done && record.position >= 5 ? ' secondary' : ' primary')).disabled = !source;
+    if (!source) { notice(mediaFeedback, 'Доступно только качество выше предпочтительного. Выберите качество вручную.'); }
     if (episodes[0] > 0) {
       picker('Сезон', 'season', seasons, function (value) { return value ? String(value) : 'Спецвыпуски'; });
       picker('Серия', 'episode', episodes, String);
     }
-    if (track.title) { el('p', 'meta', track.title, container); }
+    if (track.title) { el('p', 'meta detail-track-title', track.title, mediaFeedback); }
     picker('Озвучка', 'voice', voices, String);
     picker('Качество', 'quality', qualities, qualityLabel);
   }
@@ -1446,6 +1512,18 @@
     var site = api.site ? api.site() : '';
     var siteText = site ? site.charAt(0).toUpperCase() + site.slice(1) : '';
     title(state === 'guest' ? 'Вход в Filmix' : 'Личный кабинет');
+    var preference = el('div', 'account-quality', null, screen);
+    var qualityField = selectField(preference, 'preferred-quality', 'Предпочтительное качество',
+      core.qualityCaps.map(function (quality) { return [String(quality), qualityLabel(quality)]; }),
+      String(preferredQualityCap));
+    var preferenceNote = el('p', 'caption', 'Автоматический выбор при открытии фильма. Если нужного качества нет, берём ближайшее ниже; настройка сохраняется на телевизоре.', preference);
+    qualityField.addEventListener('change', function () {
+      var selected = qualityField.value === '1080-ultra' ? '1080-ultra' : Number(qualityField.value);
+      preferredQualityCap = core.qualityCap(selected);
+      preferenceNote.textContent = storage.set('preferredQuality', preferredQualityCap) ?
+        'Сохранено: ' + qualityLabel(preferredQualityCap) + '. Для новых карточек.' :
+        'Выбрано до закрытия VFM. Сохранить настройку не удалось.';
+    });
     if (api.supportsSite) {
       var siteRow = el('div', 'row', null, screen);
       el('span', 'caption', site ? 'Сайт · ' + site : state === 'restoring' ? 'Выбираем адрес Filmix…' : 'Сайт Filmix пока недоступен', siteRow);
@@ -1917,7 +1995,7 @@
       var prior = stack.length && stack[stack.length - 1].view;
       if (prior && prior.name === 'details') {
         if (tracks) { prior.tracks = tracks; }
-        prior.choice = { season: track.season, episode: track.episode, voice: track.voice, quality: qualityKey(source) };
+        prior.choice = { season: track.season, episode: track.episode, voice: track.voice, quality: qualityKey(source), qualityExplicit: true };
       }
       render(key);
     }

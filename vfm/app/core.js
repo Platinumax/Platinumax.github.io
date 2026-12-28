@@ -145,6 +145,24 @@
     };
   }
 
+  // Rank UHD and Ultra+ independently; Ultra+ has the same pixel dimensions
+  // as 1080p but is a separate Filmix rendition.
+  var qualityCaps = [480, 720, 1080, '1080-ultra', 1440, 2160];
+  function qualityCap(value) {
+    return qualityCaps.indexOf(value) >= 0 ? value : 1080;
+  }
+  function qualityRank(key) {
+    return key === '1080-ultra' ? 1080.5 : typeof key === 'number' && isFinite(key) && key >= 0 ? key : Infinity;
+  }
+  function preferredQuality(available, cap) {
+    var maximum = qualityRank(qualityCap(cap)), chosen, score = -1;
+    list(available).forEach(function (key) {
+      var rank = qualityRank(key);
+      if (rank <= maximum && rank > score) { chosen = key; score = rank; }
+    });
+    return chosen;
+  }
+
   function selectDirection(current, candidates, key) {
     var horizontal = key === 37 || key === 39;
     var sign = key === 37 || key === 38 ? -1 : 1;
@@ -175,5 +193,6 @@
 
   return { origin: origin, categories: categories, releaseTypes: releaseTypes, releaseType: releaseType, card: card, genres: genres, list: list,
     safeUrl: safeUrl, tracks: tracks, mediaOptions: mediaOptions, idFor: idFor, historyUpdate: historyUpdate,
-    makeStorage: makeStorage, selectDirection: selectDirection, integer: integer };
+    makeStorage: makeStorage, selectDirection: selectDirection, integer: integer,
+    qualityCaps: qualityCaps, qualityCap: qualityCap, preferredQuality: preferredQuality };
 }));

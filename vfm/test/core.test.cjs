@@ -249,3 +249,17 @@ test('film detail extracts real genres and explicit world premiere, not update d
     {label:'Продолжительность',value:'98 мин.'}, {label:'Возрастной рейтинг (MPAA)',value:'18+'}
   ]);
 });
+
+
+test('quality cap ranks Ultra+ separately, chooses nearest lower and never silently escalates',()=>{
+  const q=[2160,1440,'1080-ultra',1080,720,480];
+  assert.equal(core.preferredQuality(q,1080),1080);
+  assert.equal(core.preferredQuality(q,'1080-ultra'),'1080-ultra');
+  assert.equal(core.preferredQuality([720,1080],'1080-ultra'),1080);
+  assert.equal(core.preferredQuality(q,2160),2160);
+  assert.equal(core.preferredQuality(q,1440),1440);
+  assert.equal(core.preferredQuality([2160,1440],1080),undefined);
+  assert.equal(core.preferredQuality([360,240],1080),360);
+  assert.equal(core.preferredQuality([0],480),0);
+  assert.equal(core.qualityCap('bad'),1080);
+});

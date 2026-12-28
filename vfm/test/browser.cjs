@@ -149,9 +149,9 @@ test('mock catalog, ordinary remote navigation, sign-in errors, live media eleme
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-key')), 'cat-s0');
   await byKey('item-17').focus();
   await page.keyboard.press('Enter');
-  await byKey('episode-1').waitFor();
-  await byKey('episode-1').click();
-  await page.getByText('Проверка описания карточки.').waitFor();
+  await byKey('detail-episode').waitFor();
+  await byKey('detail-episode').selectOption({value:'1'});
+  await page.locator('.detail-content .description').getByText('Проверка описания карточки.').waitFor();
   await page.locator('.details').getByText('Лайки: 358', { exact: true }).waitFor();
   await page.locator('.details').getByText('Дизлайки: 180', { exact: true }).waitFor();
   await key(page, 461);
@@ -172,10 +172,15 @@ test('mock catalog, ordinary remote navigation, sign-in errors, live media eleme
   await byKey('nav-diagnostics').click();
   await byKey('test-player').click();
   await byKey('item-100000002').click();
-  await byKey('season-1').click();
-  await byKey('episode-1').click();
-  await byKey('quality-1').click();
+  await byKey('detail-season').selectOption({value:'1'});
+  assert.equal(await byKey('detail-season').inputValue(),'1');
+  await byKey('detail-episode').selectOption({value:'1'});
+  assert.equal(await byKey('detail-episode').inputValue(),'1');
+  await byKey('detail-quality').selectOption({value:'1'});
+  assert.equal(await byKey('detail-season').inputValue(),'1');
+  assert.equal(await byKey('detail-episode').inputValue(),'1');
   await byKey('watch').click();
+  assert.match(await page.locator('.player-episode').textContent(), /Сезон 2 · серия 2/);
   await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0.2);
   assert.match(await page.locator('video').getAttribute('src'), /test-240\.mp4$/);
   await byKey('timeline').focus();
@@ -201,10 +206,10 @@ test('mock catalog, ordinary remote navigation, sign-in errors, live media eleme
   assert.equal(await byKey('history-0').locator('.poster .placeholder').count(), 1);
   await byKey('history-0').click();
   await byKey('resume').waitFor();
-  assert.equal(await byKey('season-1').evaluate(node => node.className.includes('active')), true);
-  await byKey('season-0').click();
-  await byKey('episode-0').click();
-  await byKey('quality-1').click();
+  assert.equal(await byKey('detail-season').inputValue(), '1');
+  await byKey('detail-season').selectOption({value:'0'});
+  await byKey('detail-episode').selectOption({value:'0'});
+  await byKey('detail-quality').selectOption({value:'1'});
   await byKey('watch').click();
   await byKey('next-episode').click();
   assert.match(await page.locator('.player-episode').textContent(), /Сезон 1 · серия 2/);
@@ -222,8 +227,8 @@ test('episode autoplay can be cancelled, then advances to the next season at the
   await byKey('nav-diagnostics').click();
   await byKey('test-player').click();
   await byKey('item-100000002').click();
-  await byKey('episode-1').click();
-  await byKey('quality-1').click();
+  await byKey('detail-episode').selectOption({value:'1'});
+  await byKey('detail-quality').selectOption({value:'1'});
   await byKey('watch').click();
   const expire = async () => {
     await page.waitForFunction(() => document.querySelector('video')?.readyState >= 3);
@@ -804,10 +809,10 @@ test('website 1080p and Ultra+ remain separately selectable in playback', { time
   const byKey = name => page.locator(`[data-key="${name}"]`);
   await page.goto(index);
   await byKey('item-6423').click();
-  await byKey('quality-1').waitFor();
-  assert.deepEqual(await page.locator('[data-key^="quality-"]').allTextContents(), ['1080p Ultra+', '1080p', '720p']);
-  assert.match(await byKey('quality-1').getAttribute('class'), /active/);
-  await byKey('quality-0').click();
+  await byKey('detail-quality').waitFor();
+  assert.deepEqual(await byKey('detail-quality').locator('option').allTextContents(), ['1080p Ultra+', '1080p', '720p']);
+  assert.equal(await byKey('detail-quality').inputValue(), '1');
+  await byKey('detail-quality').selectOption({value:'0'});
   await byKey('watch').click();
   assert.equal(await byKey('player-quality').inputValue(), '1080-ultra');
   assert.equal(await page.locator('video').getAttribute('src'), 'https://media.example/ultra-1.mp4');
@@ -815,7 +820,7 @@ test('website 1080p and Ultra+ remain separately selectable in playback', { time
   await page.waitForFunction(() => document.querySelector('video')?.src === 'https://media.example/ultra-2.mp4');
   assert.equal(await byKey('player-quality').inputValue(), '1080-ultra');
   await key(page, 461);
-  await byKey('quality-1').click();
+  await byKey('detail-quality').selectOption({value:'1'});
   await byKey('watch').click();
   assert.equal(await page.locator('video').getAttribute('src'), 'https://media.example/normal.mp4');
 });
@@ -1006,7 +1011,7 @@ test('a movie opened during Filmix session restore waits for the web source thro
   await page.goto(index);
   await byKey('item-6423').click();
   await byKey('watch').waitFor();
-  assert.equal(await byKey('quality-0').textContent(), '1080p');
+  assert.equal(await byKey('detail-quality').locator('option:checked').textContent(), '1080p');
   assert.equal(mobileCalls, 0);
   const requests = await page.evaluate(() => window.webRequests);
   assert.deepEqual(requests.filter(item => /^(status|videos)$/.test(item)), ['status','status','videos']);
@@ -1240,6 +1245,20 @@ test('detail genre and world premiere from full card; voting after playback pres
   await key(page,461);
   await k('resume').waitFor();
   await k('vote-like').waitFor();
+  await k('vote-like').focus();
+  await key(page,39);
+  assert.equal(await focus(),'vote-dislike');
+  await key(page,37);
+  assert.equal(await focus(),'vote-like');
+  const geometry = await page.locator('.details').evaluate(node => {
+    const r = sel => node.querySelector(sel).getBoundingClientRect();
+    return {poster:r('.detail-poster').width, hero:r('.detail-hero').bottom, more:r('.detail-more').top,
+      votesGap:r('[data-key="vote-dislike"]').left-r('[data-key="vote-like"]').right,
+      barRight:r('.vote-bar').right, likeLeft:r('[data-key="vote-like"]').left,
+      metaSize:parseFloat(getComputedStyle(node.querySelector('.detail-genres')).fontSize)};
+  });
+  assert(geometry.poster >= 270 && geometry.more >= geometry.hero && geometry.votesGap >= 0 &&
+    geometry.votesGap <= 20 && geometry.barRight <= geometry.likeLeft && geometry.metaSize >= 22);
   await k('watch').evaluate(node => window.originalWatch=node);
   await k('vote-like').click();
   await k('watch').focus();
@@ -1247,9 +1266,69 @@ test('detail genre and world premiere from full card; voting after playback pres
   assert.equal(await focus(),'watch');
   assert(await k('resume').isVisible());
   assert(await k('watch').isVisible());
-  assert(await k('voice-0').isVisible());
-  assert(await k('quality-0').isVisible());
+  assert(await k('detail-voice').isVisible());
+  assert(await k('detail-quality').isVisible());
   assert.equal(await k('watch').evaluate(node=>node===window.originalWatch),true);
   assert.equal(await page.evaluate(()=>window.videoReads),1);
   assert.deepEqual(errors,[]);
+});
+
+
+test('preferred quality is persistent, capped, follows voice and manual override is local to the card', {timeout:30000},async t=>{
+  const page=await browserPage(t);
+  await page.route('https://**/*', r=>r.abort());
+  await page.addInitScript(()=>{
+    window.PalmServiceBridge=class {
+      call(uri,raw) {
+        const method=uri.split('/').pop(),data=JSON.parse(raw);
+        let result={returnValue:true,ok:true,active:true,remembered:true,site:'filmix.gg'};
+        if(method==='profile') result.profile={name:'fixture',plan:'pro_plus'};
+        if(method==='catalog') result.cards=[801,802,803].map(id=>'<article class="shortstory" data-id="'+id+'"><h2 class="name"><a href="/film/drama/'+id+'-fixture.html">Фильм '+id+'</a></h2></article>').join('');
+        if(method==='videos'){
+          const source=(q,variant)=>({quality:q,variant,url:'https://media.example/'+q+(variant||'')+'.mp4'});
+          const ordinary=[source(1080),source(720)];
+          const full=[source(2160),source(1440),source(1080,'1080-ultra'),...ordinary];
+          const id=Number(data.id);
+          result.tracks=[{season:0,episode:0,voice:'Дубляж',sources:id===801?full:id===802?ordinary:[source(2160)]},{season:0,episode:0,voice:'Многоголосый',sources:[source(720)]}];
+        }
+        if(method==='rating'){result.votes={likes:453,dislikes:235};result.direction=0;}
+        setTimeout(()=>this.onservicecallback?.(JSON.stringify(result)),15);
+      }
+    };
+  });
+  const k=name=>page.locator('[data-key="'+name+'"]');
+  const current=()=>k('detail-quality').locator('option:checked').textContent();
+  const openFilm=async id=>{await k('item-'+id).click();await k('detail-quality').waitFor();};
+  await page.goto(index);
+  await k('nav-account').click();
+  await k('preferred-quality').waitFor();
+  assert.equal(await k('preferred-quality').inputValue(),'1080');
+  await k('preferred-quality').focus();await key(page,13);
+  assert.equal(await page.getByRole('listbox',{name:'Предпочтительное качество'}).count(),1);
+  await key(page,40);await key(page,13);
+  assert.equal(await k('preferred-quality').inputValue(),'1080-ultra');
+  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('vfm.preferredQuality'))),'1080-ultra');
+  await page.reload();
+  await k('nav-account').click();
+  assert.equal(await k('preferred-quality').inputValue(),'1080-ultra');
+  await k('nav-catalog').click();await openFilm(801);
+  assert.equal(await current(),'1080p Ultra+');
+  await k('detail-voice').focus();await key(page,13);
+  const list=page.getByRole('listbox',{name:'Озвучка'});
+  assert.equal(await list.getByRole('option',{name:'Дубляж'}).getAttribute('aria-selected'),'true');
+  await key(page,40);await key(page,461);
+  assert.equal(await k('detail-voice').inputValue(),'0');
+  assert.equal(await page.evaluate(()=>document.activeElement.dataset.key),'detail-voice');
+  await key(page,13);await key(page,40);await key(page,13);
+  assert.equal(await current(),'720p');
+  await k('detail-voice').selectOption({value:'0'});assert.equal(await current(),'1080p Ultra+');
+  await k('detail-quality').selectOption({value:'4'});assert.equal(await current(),'720p');
+  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('vfm.preferredQuality'))),'1080-ultra');
+  await key(page,461);await openFilm(802);assert.equal(await current(),'1080p');
+  await key(page,461);await openFilm(803);
+  assert.equal(await k('watch').isDisabled(),true);
+  await k('detail-quality').selectOption({value:'0'});assert.equal(await current(),'4K UHD');
+  assert.equal(await k('watch').isEnabled(),true);
+  await k('nav-account').click();await k('preferred-quality').selectOption('2160');
+  await k('nav-catalog').click();await openFilm(801);assert.equal(await current(),'4K UHD');
 });
