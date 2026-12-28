@@ -275,11 +275,53 @@
   function synopsisText(body) {
     var match = /<div\s+class=["']full-story["'][^>]*>([\s\S]*?)<\/div\s*>/i.exec(body);
     if (!match) { return ''; }
+    return plainText(match[1], 2200);
+  }
+
+  function plainText(markup, limit) {
     var entities = { amp: '&', quot: '"', apos: "'", nbsp: ' ', lt: '<', gt: '>' };
-    return match[1].replace(/<[^>]*>/g, ' ').replace(/&(#\d{1,5}|#x[\da-f]{1,4}|[a-z]{2,6});/gi, function (all, code) {
+    return markup.replace(/<[^>]*>/g, ' ').replace(/&(#\d{1,5}|#x[\da-f]{1,4}|[a-z]{2,6});/gi, function (all, code) {
       if (code.charAt(0) === '#') { return String.fromCharCode(code.charAt(1) === 'x' ? parseInt(code.slice(2), 16) : Number(code.slice(1))); }
       return Object.prototype.hasOwnProperty.call(entities, code) ? entities[code] : all;
-    }).replace(/\s+/g, ' ').trim().slice(0, 2200);
+    }).replace(/\s+/g, ' ').trim().slice(0, limit);
+  }
+
+  // Filmix's "Показ Мир" is the premiere, not time.date (card update).
+  function detailMetadata(body) {
+    var genreBlock = /<div\b[^>]*>\s*<span\b[^>]*class=["']label["'][^>]*>\s*Жанр:\s*<\/span>([\s\S]*?)<\/div\s*>/i.exec(body);
+    var names = [];
+    if (genreBlock) {
+      var link = /<a\b[^>]*\bitemprop=["']genre["'][^>]*>([\s\S]*?)<\/a\s*>/gi, match;
+      while ((match = link.exec(genreBlock[1])) && names.length < 24) {
+        var name = plainText(match[1], 44);
+        if (name && names.indexOf(name) === -1) { names.push(name); }
+      }
+    }
+    var world = /<div\b[^>]*>\s*<span\b[^>]*class=["']label["'][^>]*>\s*Показ\s+Мир:\s*<\/span>\s*<span\b[^>]*class=["']item-content["'][^>]*>([\s\S]*?)<\/span\s*>/i.exec(body);
+    var premiere = world ? plainText(world[1], 48) : '';
+    if (!/^(?:0?[1-9]|[12][0-9]|3[01])\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+(?:18|19|20|21)\d{2}$/i.test(premiere)) { premiere = ''; }
+    // Only known label/value pairs from the actual Filmix fact sheet.
+    // Display plain text, never execute or inject remote markup.
+    var allowed = {
+      'название': 'Название на сайте', 'оригинальное название': 'Оригинальное название',
+      'режиссер': 'Режиссёр', 'режиссёр': 'Режиссёр', 'в ролях': 'В ролях',
+      'сценарист': 'Сценарист', 'продюсер': 'Продюсер', 'художник': 'Художник',
+      'монтажер': 'Монтажёр', 'монтажёр': 'Монтажёр', 'оператор': 'Оператор',
+      'композитор': 'Композитор', 'показ рф': 'Показ РФ', 'показ украина': 'Показ в Украине',
+      'показ украины': 'Показ в Украине', 'страна': 'Страна', 'время': 'Продолжительность',
+      'перевод': 'Перевод', 'mpaa': 'Возрастной рейтинг (MPAA)', 'возраст': 'Возрастной рейтинг'
+    };
+    var facts = [], seen = Object.create(null);
+    var rows = /<div\b[^>]*\bclass=["'][^"']*\bitem\b[^"']*["'][^>]*>\s*<span\b[^>]*class=["']label["'][^>]*>([\s\S]*?)<\/span\s*>\s*<span\b[^>]*class=["']item-content["'][^>]*>([\s\S]*?)<\/div\s*>/gi;
+    var row;
+    while ((row = rows.exec(body)) && facts.length < 20) {
+      var field = plainText(row[1], 60).replace(/:\s*$/, '').toLowerCase();
+      var label = Object.prototype.hasOwnProperty.call(allowed, field) ? allowed[field] : '';
+      if (!label || seen[label]) { continue; }
+      var value = plainText(row[2], 1000).replace(/\s+([,;])/g, '$1').replace(/,\s*/g, ', ');
+      if (value) { seen[label] = true; facts.push({ label: label, value: value }); }
+    }
+    return { genres: names, premiere: premiere, facts: facts };
   }
 
   function votes(body) {
@@ -350,14 +392,20 @@
         var valid = !error && body && body.length <= 1200000;
         var counts = valid && votes(body);
         var description = valid && synopsisText(body);
+        var detail = valid ? detailMetadata(body) : { genres: [], premiere: '', facts: [] };
         var recordedAt = cache[id] && cache[id].recordedAt || 0;
-        if (recordedAt && recordedAt >= started) { counts = old.votes; }
-        if (counts || description || old) {
+        if (recordedAt && recordedAt >= started && old) { counts = old.votes; }
+        var fetched = !!(valid && (counts || description || detail.genres.length || detail.premiere || detail.facts.length));
+        if (fetched || old) {
           page = { description: description || (old && old.description) || '',
-            votes: counts || (old && old.votes) || null };
+            votes: counts || (old && old.votes) || null,
+            genres: detail.genres.length ? detail.genres : (old && old.genres) || [],
+            premiere: detail.premiere || (old && old.premiere) || '',
+            facts: detail.facts.length ? detail.facts : (old && old.facts) || [] };
         }
         if (!cache[id]) { keys.push(id); }
-        cache[id] = { page: page, until: Date.now() + (counts ? 300000 : 60000), recordedAt: recordedAt };
+        cache[id] = { page: page, until: Date.now() + (counts ? 300000 : 60000), recordedAt: recordedAt,
+          detailFetched: fetched || !!(cache[id] && cache[id].detailFetched) };
         storeVotes(id, counts, cache[id].until);
         if (keys.length > 144) { delete cache[keys.shift()]; }
         active -= 1;
@@ -372,7 +420,7 @@
       var path = hosts.cardPath(url, site || 'filmix.gg', true);
       if (!path) { done(null); return; }
       url = 'https://' + (site || 'filmix.gg') + path;
-      if (cache[id] && cache[id].until > Date.now()) { done(cache[id].page); return; }
+      if (cache[id] && cache[id].until > Date.now() && (!priority || cache[id].detailFetched)) { done(cache[id].page); return; }
       if (pending[id]) {
         var existing = pending[id];
         if (priority && queue.indexOf(existing) >= 0) {
@@ -400,8 +448,9 @@
       var previous = load.peek(id);
       var now = Date.now();
       if (!cache[id]) { keys.push(id); }
-      cache[id] = { page: { description: previous && previous.description || '', votes: counts },
-        until: now + 300000, recordedAt: now };
+      cache[id] = { page: { description: previous && previous.description || '', votes: counts,
+          genres: previous && previous.genres || [], premiere: previous && previous.premiere || '', facts: previous && previous.facts || [] },
+        until: now + 300000, recordedAt: now, detailFetched: !!(cache[id] && cache[id].detailFetched) };
       if (keys.length > 144) { delete cache[keys.shift()]; }
       storeVotes(id, counts, cache[id].until);
     };
@@ -425,5 +474,5 @@
     return load;
   }
 
-  return { create: create, transport: xhrTransport, createMetadata: createMetadata, synopsisText: synopsisText, votes: votes };
+  return { create: create, transport: xhrTransport, createMetadata: createMetadata, synopsisText: synopsisText, detailMetadata: detailMetadata, votes: votes };
 }));

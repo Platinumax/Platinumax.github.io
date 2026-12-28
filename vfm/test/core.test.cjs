@@ -226,3 +226,26 @@ test('logout invalidates pending refresh and permits new sign-ins after network 
   pending.shift()(null, success);
   assert.deepEqual(results, ['ok', 'network', 'http', 'ok', 'ok']);
 });
+
+
+test('film detail extracts real genres and explicit world premiere, not update date', () => {
+  const { detailMetadata } = require('../app/filmix');
+  const html = '<time class="date" datetime="2026-12-16T00:00:00+02:00">16 дек 2026</time>' +
+    '<div class="item category"><span class="label">Жанр:</span> <span class="item-content">' +
+    '<span><a itemprop="genre" href="/film/drama/">Драмы</a>,&nbsp;</span>' +
+    '<span><a itemprop="genre" href="/film/fantastiks/">Фантастика</a></span></span></div>' +
+    '<div class="item category"><span class="label">Показ Мир:</span> <span class="item-content">15 декабря 2026</span></div>';
+  assert.deepEqual(detailMetadata(html), {genres: ['Драмы','Фантастика'], premiere: '15 декабря 2026', facts: []});
+  assert.deepEqual(detailMetadata('<time class="date">16 дек 2026</time>'), {genres: [], premiere: '', facts: []});
+  assert.deepEqual(detailMetadata(html.replace('15 декабря 2026','2026')), {genres: ['Драмы','Фантастика'], premiere: '', facts: []});
+  assert.deepEqual(detailMetadata(html.replace('Жанр:', 'Страна:')).genres, []);
+  const sheet = html.replace('15 декабря 2026','02 октября 2026') +
+    '<div class="item category"><span class="label">В ролях:</span> <span class="item-content"><span>Деннис Куэйд,</span>&nbsp; <span><a href="/actor/test">Жан Рено</a></span></span></div>' +
+    '<div class="item durarion"><span class="label">Время:</span><span class="item-content">98 мин.</span></div>' +
+    '<div class="item category"><span class="label">MPAA:</span><span class="item-content">18+</span></div>';
+  assert.equal(detailMetadata(sheet).premiere,'02 октября 2026');
+  assert.deepEqual(detailMetadata(sheet).facts, [
+    {label:'В ролях',value:'Деннис Куэйд, Жан Рено'},
+    {label:'Продолжительность',value:'98 мин.'}, {label:'Возрастной рейтинг (MPAA)',value:'18+'}
+  ]);
+});

@@ -375,6 +375,8 @@ test('accelerated timeline commits on release and one-second buttons preserve pa
   await key(page, 461);
   for (const width of [1280, 720]) {
     await page.setViewportSize({width, height:720});
+    const play = await byKey('toggle').boundingBox();
+    assert(Math.abs(play.x + play.width / 2 - width / 2) <= 2, 'Play is horizontally centered');
     const bounds = await page.locator('.overlay [data-key]').evaluateAll(nodes => nodes.map(node => {
       const b = node.getBoundingClientRect();
       return [b.left - 5, b.top - 5, b.right + 5, b.bottom + 5];
@@ -669,7 +671,8 @@ test('Filmix shelf restores focus and lazily grows to 50 distinct items in site 
       const article = id => `<article class="shortstory" data-id="${id}"><h2 class="name"><a href="https://filmix.gg/film/triller/${id}-catalog.html">Фильм ${id}</a></h2></article>`;
       const featured = Array.from({ length: 20 }, (_, index) => slide(701 + index)).join('') + slide(702) + '<li><a href="https://example.net/film/100-another.html"><img class="film-poster" title="Лишнее"></a></li>';
       let reply = catalog ? { returnValue:true, ok:true, featured, cards:article(200), navigation:'' } : { returnValue:true, ok:true, active:false, remembered:false };
-      if (catalog && data.category === 's0') {
+      if (catalog && data.featuredPool) { reply = {returnValue:true,ok:false,code:'response'}; }
+      else if (catalog && data.category === 's0') {
         window.shelfCataloguePages.push(data.page);
         const start = data.page === 1 ? 721 : 736;
         const cards = article(708) + Array.from({ length: data.page === 1 ? 15 : 16 }, (_, index) => article(start + index)).join('');
@@ -1029,7 +1032,10 @@ test('the red PRO badge stays beside a long username in the TV header', { timeou
   const account = page.locator('[data-key="nav-account"]');
   const badge = account.locator('.account-badge[data-plan="pro"]');
   assert.equal(await badge.innerText(), 'PRO');
-  assert.equal(await badge.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(197, 33, 41)');
+  await page.waitForFunction(() => {
+    const node = document.querySelector('[data-key="nav-account"] .account-badge[data-plan="pro"]');
+    return node && getComputedStyle(node).backgroundColor === 'rgb(197, 33, 41)';
+  });
   assert.equal(await account.getAttribute('aria-label'), 'long-filmix-account-name-for-tv-check · PRO');
   assert(await account.evaluate(node => {
     const name = node.querySelector('.account-name').getBoundingClientRect();
@@ -1163,4 +1169,87 @@ test('Balance replaces only the homepage carousel and caches bounded Filmix requ
   await page.locator('[data-key="cat-all"]').click();
   await page.getByRole('heading',{name:'Топ фильмов VFM',exact:true}).waitFor();
   assert.deepEqual(await page.evaluate(()=>window.poolReads),reads);
+});
+
+
+test('detail genre and world premiere from full card; voting after playback preserves playback controls and focus', { timeout: 28000 }, async t => {
+  const page = await browserPage(t);
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.route('https://**/*', route => route.abort());
+  await page.route('https://filmix.gg/film/drama/501-regression.html', route => route.fulfill({
+    headers: {'access-control-allow-origin':'*','content-type':'text/html; charset=utf-8'},
+    body: '<div class="full-story">Тестовое описание</div><time class="date">16 дек 2026</time>' +
+      '<div class="item category"><span class="label">Жанр:</span> <span class="item-content"><span><a itemprop="genre" href="/film/drama/">Драмы</a></span></span></div>' +
+      '<div class="item category"><span class="label">Показ Мир:</span> <span class="item-content">15 декабря 2026</span></div>' +
+      '<div class="item category"><span class="label">В ролях:</span> <span class="item-content"><span>Деннис Куэйд,</span> <span>Жан Рено</span></span></div>' +
+      '<div class="item category"><span class="label">Режиссер:</span><span class="item-content">Бабак Наджафи</span></div>'
+  }));
+  const clip = readFileSync(path.join(generated,'assets','test-360.mp4'));
+  await page.route('https://media.example/test.mp4', route => {
+    const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers()['range'] || '');
+    const headers = {'access-control-allow-origin':'*','accept-ranges':'bytes','content-type':'video/mp4'};
+    if (!range) return route.fulfill({status:200,headers,body:clip});
+    const start=Number(range[1]), end=range[2]?Math.min(Number(range[2]),clip.length-1):clip.length-1;
+    return route.fulfill({status:206,headers:{...headers,'content-range':'bytes '+start+'-'+end+'/'+clip.length},body:clip.subarray(start,end+1)});
+  });
+  await page.addInitScript(() => {
+    let voted = false;
+    window.videoReads = 0;
+    window.PalmServiceBridge = class {
+      call(uri, raw) {
+        const method = uri.split('/').pop(); const data=JSON.parse(raw);
+        let response = {returnValue:true, ok:true, active:true, remembered:true, site:'filmix.gg'};
+        if (method === 'profile') response.profile = {name:'test-account',plan:'pro_plus'};
+        if (method === 'catalog') response.cards = '<article class="shortstory" data-id="501"><h2 class="name"><a href="/film/drama/501-regression.html">Тест карточки</a></h2><span class="item year">2026</span></article>';
+        if (method === 'videos') { window.videoReads++; response.tracks = [{season:0,episode:0,voice:'Дубляж',sources:[{quality:480,url:'https://media.example/test.mp4'}]}]; }
+        if (method === 'rating') { if (data.direction===1) voted=true; response.direction=voted?1:0; response.votes={likes:voted?5:4,dislikes:1}; }
+        setTimeout(() => this.onservicecallback?.(JSON.stringify(response)), method==='rating' && data.direction===1 ? 650 : 15);
+      }
+    };
+  });
+  const k = name => page.locator('[data-key="'+name+'"]');
+  const focus = () => page.evaluate(() => document.activeElement.getAttribute('data-key'));
+  await page.goto(index);
+  await k('nav-account').getByText('test-account').waitFor();
+  await k('item-501').click();
+  await k('watch').waitFor();
+  await page.getByText('Жанр: Драмы',{exact:true}).waitFor();
+  await page.getByText('Мировая премьера: 15 декабря 2026',{exact:true}).waitFor();
+  assert.equal(await page.getByText('Деннис Куэйд, Жан Рено',{exact:true}).isVisible(),false);
+  await k('detail-more').click();
+  await page.getByText('Деннис Куэйд, Жан Рено',{exact:true}).waitFor();
+  await page.getByText('Бабак Наджафи',{exact:true}).waitFor();
+  await k('detail-more').focus();
+  await key(page,40);
+  assert.equal(await focus(),'detail-facts');
+  await key(page,38);
+  assert.equal(await focus(),'detail-more');
+  await k('detail-more').click();
+  assert.equal(await page.getByText('Деннис Куэйд, Жан Рено',{exact:true}).isVisible(),false);
+  await k('watch').click();
+  await page.waitForFunction(() => document.querySelector('video')?.currentTime>0);
+  await key(page,19);
+  await k('timeline').evaluate(node=>{node.value='8';node.dispatchEvent(new Event('change',{bubbles:true}));});
+  await page.waitForFunction(() => {const v=document.querySelector('video');return v.paused && !v.seeking && Math.abs(v.currentTime-8)<.15;});
+  await k('timeline').focus();
+  await key(page,40);
+  assert.equal(await focus(),'toggle');
+  await key(page,38);
+  assert.equal(await focus(),'timeline');
+  await key(page,461);
+  await k('resume').waitFor();
+  await k('vote-like').waitFor();
+  await k('watch').evaluate(node => window.originalWatch=node);
+  await k('vote-like').click();
+  await k('watch').focus();
+  await page.getByText('Голос учтён.',{exact:true}).waitFor();
+  assert.equal(await focus(),'watch');
+  assert(await k('resume').isVisible());
+  assert(await k('watch').isVisible());
+  assert(await k('voice-0').isVisible());
+  assert(await k('quality-0').isVisible());
+  assert.equal(await k('watch').evaluate(node=>node===window.originalWatch),true);
+  assert.equal(await page.evaluate(()=>window.videoReads),1);
+  assert.deepEqual(errors,[]);
 });
