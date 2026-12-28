@@ -207,6 +207,7 @@ async function main() {
           return '<article class="shortstory" data-id="' + id + '"><h2 class="name"><a href="https://filmix.gg/film/triller/' + id + '-fixture.html">Карточка ' + id + '</a></h2><span class="item year">' + year + '</span><span class="like"><span class="count">+' + score + '</span><span class="ratePos">400</span><span class="rateNeg">100</span></span></article>';
         }
         if (method === 'profile') { reply.profile = { name:'old_engine_login', plan:'free' }; }
+        if (method === 'videos') { reply.tracks = [{season:0,episode:0,voice:'Дубляж',sources:[{quality:480,url:'https://media.example/test.mp4'}]}]; }
         if (method === 'facets') { reply.choices = { countries:[{id:'2',name:'США'}], translation:[{id:'1',name:'Дублированный'}] }; }
         if (method === 'catalog') {
           window.legacyCatalogue = JSON.parse(raw);
@@ -242,6 +243,24 @@ async function main() {
     await evaluate('document.querySelector("[data-key=release-year]").value="2024"; document.querySelector("[data-key=score-above]").value="250"; document.querySelector("[data-key=apply-filters]").click();');
     await until('document.querySelectorAll(".tile").length === 1 && !!document.querySelector("[data-key=item-501] .rating-badge")');
     assert(await evaluate('window.legacyCatalogue.yearFrom === 2024 && window.legacyCatalogue.yearTo === 2024 && window.legacyCatalogue.sort === "rating-desc"'));
+    await evaluate('document.querySelector("[data-key=item-501]").click()');
+    await until('!!document.querySelector("[data-key=watch] .playback-icon")');
+    const buttonStyle=await evaluate('(function(){var n=document.querySelector("[data-key=watch]");var r=n.getBoundingClientRect();var row=n.parentNode.getBoundingClientRect();return {left:r.left,rowLeft:row.left,width:r.width,rowWidth:row.width,color:getComputedStyle(n).backgroundColor,fill:n.querySelector("svg path").getAttribute("fill"),viewport:window.innerWidth};}())');
+    console.log('Legacy playback geometry',buttonStyle);
+    assert(Math.abs(buttonStyle.left-buttonStyle.rowLeft)<1 && buttonStyle.width===(buttonStyle.viewport>900?300:Math.min(215,buttonStyle.rowWidth)) && buttonStyle.width<buttonStyle.rowWidth && buttonStyle.color==="rgb(242, 103, 57)" && buttonStyle.fill==="currentColor");
+    await until('!document.querySelector("[data-key=watch]").disabled');
+    await evaluate('document.querySelector("[data-key=watch]").focus()');
+    const focusStyle=await evaluate('(function(){var n=document.activeElement;var c=getComputedStyle(n);return {key:n.getAttribute("data-key"),color:c.outlineColor,style:c.outlineStyle,width:c.outlineWidth};}())');
+    assert.equal(focusStyle.key,'watch');
+    // A minimized Chromium 38 window can keep activeElement but suppress :focus.
+    if (await evaluate('document.hasFocus()')) {
+      assert.equal(focusStyle.color,'rgb(242, 103, 57)');
+      assert.equal(focusStyle.style,'solid');
+    } else {
+      assert(await evaluate('(function(){var rules=document.getElementById("vfm-style").sheet.cssRules;for(var i=0;i<rules.length;i++){var r=rules[i];if(r.selectorText && r.selectorText.indexOf("button:focus")>=0 && r.style.outlineColor==="rgb(242, 103, 57)" && r.style.outlineStyle==="solid")return true;}return false;}())'));
+    }
+    await evaluate(send(461));
+    console.log('PASS fixed left playback action, SVG icon and exact Filmix focus color in Chromium 38');
     await evaluate('document.querySelector("[data-key=nav-diagnostics]").click(); document.querySelector("[data-key=open-trace]").click();');
     await until('document.querySelector(".trace-details").textContent.indexOf("AUTHORIZED") !== -1');
     assert(await evaluate('/HTTP 200[\\s\\S]*POST https:\\/\\/filmix\\.gg[\\s\\S]*login_password=\\[скрыто\\]/.test(document.querySelector(".trace-details").textContent)'));

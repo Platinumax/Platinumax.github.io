@@ -1223,6 +1223,14 @@ test('detail genre and world premiere from full card; voting after playback pres
   await k('nav-account').getByText('test-account').waitFor();
   await k('item-501').click();
   await k('watch').waitFor();
+  const firstWatch = await k('watch').boundingBox();
+  const playRow = await page.locator('.detail-playback').boundingBox();
+  assert.equal(await k('watch').innerText(),'Смотреть');
+  assert.equal(await k('watch').locator('svg.playback-icon').count(),1);
+  assert.equal(await k('watch').evaluate(n=>getComputedStyle(n).backgroundColor),'rgb(242, 103, 57)');
+  await k('watch').focus();
+  assert.equal(await k('watch').evaluate(n=>getComputedStyle(n).outlineColor),'rgb(242, 103, 57)');
+  assert(Math.abs(firstWatch.x-playRow.x)<1 && firstWatch.width===300 && firstWatch.width<playRow.width);
   await page.getByText('Жанр: Драмы',{exact:true}).waitFor();
   await page.getByText('Мировая премьера: 15 декабря 2026',{exact:true}).waitFor();
   assert.equal(await page.getByText('Деннис Куэйд, Жан Рено',{exact:true}).isVisible(),false);
@@ -1253,6 +1261,15 @@ test('detail genre and world premiere from full card; voting after playback pres
   assert.equal(await focus(),'timeline');
   await key(page,461);
   await k('resume').waitFor();
+  const resume = await k('resume').boundingBox(), restart = await k('watch').boundingBox();
+  assert.equal(await k('resume').locator('.playback-label').innerText(),'Продолжить\n0:08');
+  assert.equal(await k('watch').innerText(),'С начала');
+  assert.equal(await k('resume').locator('svg.playback-icon').count(),1);
+  assert.equal(await k('watch').locator('svg.playback-icon').count(),1);
+  assert(Math.abs(resume.x-firstWatch.x)<1 && resume.width===firstWatch.width &&
+    restart.width===resume.width && restart.x>resume.x+resume.width && restart.y===resume.y);
+  await k('resume').focus(); await key(page,39);
+  assert.equal(await focus(),'watch');
   await k('vote-like').waitFor();
   await k('vote-like').focus();
   await key(page,39);
@@ -1279,6 +1296,19 @@ test('detail genre and world premiere from full card; voting after playback pres
   assert(await k('detail-quality').isVisible());
   assert.equal(await k('watch').evaluate(node=>node===window.originalWatch),true);
   assert.equal(await page.evaluate(()=>window.videoReads),1);
+  await page.evaluate(()=>{
+    const items=JSON.parse(localStorage.getItem('vfm.history'));
+    items[0].done=true; localStorage.setItem('vfm.history',JSON.stringify(items));
+  });
+  await key(page,461);
+  await k('item-501').click();
+  await k('watch').waitFor();
+  assert.equal(await k('watch').innerText(),'Смотреть снова');
+  assert.equal(await k('resume').count(),0);
+  assert.equal((await k('watch').boundingBox()).width,firstWatch.width);
+  await page.setViewportSize({width:900,height:540});
+  const narrow=await k('watch').boundingBox(), narrowRow=await page.locator('.detail-playback').boundingBox();
+  assert(narrow.width===215 && Math.abs(narrow.x-narrowRow.x)<1 && narrow.width<narrowRow.width);
   assert.deepEqual(errors,[]);
 });
 

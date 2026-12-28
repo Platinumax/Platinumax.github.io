@@ -1297,12 +1297,29 @@
 
     var row = el('div', 'row detail-playback', null, container);
     container.insertBefore(row, current.ratingRegion);
-    if (record && !record.done && record.position >= 5) {
-      button(row, 'resume', 'Продолжить с ' + clock(record.position), function () { if (source) { play(item, track, source, record.position); } }, 'button primary').disabled = !source;
+    var canResume = record && !record.done && record.position >= 5;
+    function playbackButton(key, label, position, secondary, restart, time) {
+      var control = button(row, key, '', function () { if (source) { play(item, track, source, position); } },
+        'button' + (secondary ? ' secondary' : ' primary'));
+      var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('class', 'playback-icon');
+      svg.setAttribute('aria-hidden', 'true');
+      var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', restart ? 'M12 5a7 7 0 1 1-6.8 8.7H3a9 9 0 1 0 2.6-8.1L3 3v7h7L7.1 7.1A7 7 0 0 1 12 5z' : 'M5 2.5v19L21 12z');
+      path.setAttribute('fill', 'currentColor');
+      svg.appendChild(path);
+      control.appendChild(svg);
+      var caption = el('span', 'playback-label', label, control);
+      if (time) {
+        el('small', 'playback-time', time, caption);
+        control.setAttribute('aria-label', label + ' с ' + time);
+      }
+      control.disabled = !source;
     }
-    button(row, 'watch', record && !record.done && record.position >= 5 ? 'С начала' : 'Смотреть', function () {
-      if (source) { play(item, track, source, 0); }
-    }, 'button' + (record && !record.done && record.position >= 5 ? ' secondary' : ' primary')).disabled = !source;
+    if (canResume) { playbackButton('resume', 'Продолжить', record.position, false, false, clock(record.position)); }
+    playbackButton('watch', canResume ? 'С начала' : record && record.done ? 'Смотреть снова' : 'Смотреть',
+      0, !!canResume, !!canResume);
     if (!source) { notice(mediaFeedback, 'Доступно только качество выше предпочтительного. Выберите качество вручную.'); }
     if (episodes[0] > 0) {
       picker('Сезон', 'season', seasons, function (value) { return value ? String(value) : 'Спецвыпуски'; });
