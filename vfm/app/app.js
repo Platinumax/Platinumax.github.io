@@ -26,6 +26,7 @@
   var seekSteps = [1, 5, 10, 30, 60];
   var seekStep = storage.get('seekStep', 10);
   var preferredQualityCap = core.qualityCap(storage.get('preferredQuality', 1080));
+  var theme = storage.get('theme', 'dark') === 'light' ? 'light' : 'dark';
   var timelineHoldSteps = [60, 120, 240, 420];
   var timelineHoldDelay = 350;
   var timelineHoldInterval = 250;
@@ -221,12 +222,18 @@
     syncHeader();
   }
 
+  function applyTheme() {
+    // The video and its controls always use the dark palette; the preference remains saved.
+    document.documentElement.setAttribute('data-theme', view.name === 'player' ? 'dark' : theme);
+  }
+
   function render(key) {
     if (choicePopup && choicePopup.owner !== view) { closeChoices(false); }
     buildLabel.hidden = view.name !== 'catalog';
     scheduleVotes();
     screen.textContent = '';
     shell.className = view.name === 'player' ? 'player' : '';
+    applyTheme();
     renderChrome();
     if (view.name === 'catalog' || view.name === 'search') { showCatalog(); }
     if (view.name === 'collections') { showCollections(); }
@@ -754,7 +761,7 @@
     if (!options.length) { return; }
     if (activePlayer) { activePlayer.stopAutoplay(); }
     var backdrop = el('div', node.choiceAbove ? 'choice-backdrop choice-above' : 'choice-backdrop', null, document.body);
-    var panel = el('section', 'choice-panel' + (view.name === 'details' || node.getAttribute('data-key') === 'preferred-quality' ? ' choice-tv' : ''), null, backdrop);
+    var panel = el('section', 'choice-panel' + (view.name === 'details' || (node.getAttribute('data-key') === 'preferred-quality' || node.getAttribute('data-key') === 'theme') ? ' choice-tv' : ''), null, backdrop);
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-labelledby', 'choice-title');
     panel.setAttribute('aria-modal', 'true');
@@ -1542,6 +1549,13 @@
     var qualityField = selectField(preference, 'preferred-quality', 'Предпочтительное качество',
       core.qualityCaps.map(function (quality) { return [String(quality), qualityLabel(quality)]; }),
       String(preferredQualityCap));
+    var themeField = selectField(preference, 'theme', 'Тема оформления', [['dark', 'Тёмная'], ['light', 'Светлая']], theme);
+    themeField.addEventListener('change', function () {
+      theme = themeField.value === 'light' ? 'light' : 'dark';
+      themeField.value = theme;
+      applyTheme();
+      if (!storage.set('theme', theme)) { notice(preference, 'Тема изменена до закрытия VFM. Сохранить настройку не удалось.'); }
+    });
     var preferenceNote = el('p', 'caption', 'Автоматический выбор при открытии фильма. Если нужного качества нет, берём ближайшее ниже; настройка сохраняется на телевизоре.', preference);
     qualityField.addEventListener('change', function () {
       var selected = qualityField.value === '1080-ultra' ? '1080-ultra' : Number(qualityField.value);

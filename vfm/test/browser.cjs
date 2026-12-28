@@ -1371,3 +1371,86 @@ test('preferred quality is persistent, capped, follows voice and manual override
   await k('nav-account').click();await k('preferred-quality').selectOption('2160');
   await k('nav-catalog').click();await openFilm(801);assert.equal(await current(),'4K UHD');
 });
+
+
+test('daylight theme persists and stays independent of quality, dark hero and player', {timeout:30000}, async t => {
+  const page=await browserPage(t);
+  await page.route('https://**/*', r=>r.abort());
+  await page.addInitScript(()=>{
+    window.PalmServiceBridge=class {
+      call(uri,raw) {
+        const method=uri.split('/').pop();
+        const result={returnValue:true,ok:true,active:true,remembered:true,site:'filmix.gg'};
+        if(method==='profile') result.profile={name:'theme-fixture',plan:'pro_plus'};
+        if(method==='catalog') result.cards='<article class="shortstory" data-id="801"><h2 class="name"><a href="/film/drama/801-fixture.html">Тест для темы</a></h2><p itemprop="description">Описание тестового фильма.</p><span class="like"><span class="count">+200</span><span class="ratePos">400</span><span class="rateNeg">100</span></span></article>';
+        if(method==='videos') result.tracks=[{season:0,episode:0,voice:'Дубляж',sources:[{quality:480,url:'https://media.example/demo.mp4'}]}];
+        if(method==='rating') { result.votes={likes:400,dislikes:100}; result.direction=1; }
+        setTimeout(()=>this.onservicecallback?.(JSON.stringify(result)),15);
+      }
+    };
+  });
+  const k=name=>page.locator('[data-key="'+name+'"]');
+  const bg=sel=>page.locator(sel).evaluate(n=>getComputedStyle(n).backgroundColor);
+  const color=sel=>page.locator(sel).evaluate(n=>getComputedStyle(n).color);
+  const theme=()=>page.locator('html').getAttribute('data-theme');
+  const focused=()=>page.evaluate(()=>document.activeElement.dataset.key);
+  await page.goto(index);
+  await k('nav-account').getByText('theme-fixture').waitFor();
+  assert.equal(await theme(),'dark');
+  assert.equal(await bg('#shell'),'rgb(16, 17, 20)');
+  await k('nav-account').click();
+  await k('theme').waitFor();
+  assert.equal(await k('theme').inputValue(),'dark');
+  await k('preferred-quality').selectOption('1440');
+  await k('theme').focus(); await key(page,13); await key(page,40); await key(page,461);
+  assert.equal(await theme(),'dark');
+  assert.equal(await focused(),'theme');
+  await key(page,13); await key(page,40); await key(page,13);
+  assert.equal(await theme(),'light');
+  assert.equal(await focused(),'theme');
+  assert.equal(await bg('#shell'),'rgb(232, 234, 237)');
+  assert.equal(await bg('#topbar'),'rgb(41, 44, 51)');
+  assert.equal(await bg('[data-key="theme"]'),'rgb(255, 255, 255)');
+  assert.equal(await k('preferred-quality').inputValue(),'1440');
+  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('vfm.theme'))),'light');
+  await k('theme').focus(); await key(page,13);
+  assert.equal(await bg('.choice-panel'),'rgb(255, 255, 255)');
+  assert.equal(await bg('.choice-option:focus'),'rgb(242, 103, 57)');
+  await key(page,461);
+  await page.reload();
+  await k('nav-account').getByText('theme-fixture').waitFor();
+  assert.equal(await theme(),'light');
+  await k('nav-account').click(); assert.equal(await k('theme').inputValue(),'light');
+  assert.equal(await k('preferred-quality').inputValue(),'1440');
+  await k('nav-catalog').click(); await k('item-801').waitFor();
+  assert.equal(await bg('[data-key="item-801"]'),'rgb(255, 255, 255)');
+  assert.equal(await color('[data-key="item-801"]'),'rgb(37, 39, 43)');
+  await k('item-801').click(); await k('watch').waitFor();
+  assert.equal(await bg('.detail-hero'),'rgb(23, 24, 28)');
+  assert.equal(await color('.detail-content h1'),'rgb(244, 244, 246)');
+  assert.equal(await bg('[data-key="watch"]'),'rgb(242, 103, 57)');
+  await k('vote-like').waitFor();
+  await page.waitForFunction(()=>document.querySelector('[data-key=vote-like]').getAttribute('aria-pressed')==='true');
+  assert.equal(await bg('[data-key="vote-like"]'),'rgb(117, 199, 27)');
+  await k('detail-more').click();
+  assert.equal(await bg('.detail-facts'),'rgb(255, 255, 255)');
+  assert.equal(await color('.full-description'),'rgb(37, 39, 43)');
+  await k('nav-diagnostics').click();
+  assert.equal(await bg('#screen .launch-environment'),'rgb(244, 246, 250)');
+  await k('test-player').click(); await k('item-100000001').click();
+  await k('watch').click(); await page.locator('.stage video').waitFor();
+  assert.equal(await theme(),'dark');
+  assert.equal(await bg('.stage'),'rgb(9, 9, 14)');
+  assert.equal(await color('.overlay h1'),'rgb(244, 244, 246)');
+  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('vfm.theme'))),'light');
+  await key(page,461); await k('watch').waitFor();
+  assert.equal(await theme(),'light');
+  await k('nav-account').click(); await k('theme').focus(); await key(page,13); await key(page,38); await key(page,13);
+  assert.equal(await theme(),'dark');
+  assert.equal(await bg('#shell'),'rgb(16, 17, 20)');
+  await page.reload();
+  assert.equal(await theme(),'dark');
+  await page.evaluate(()=>localStorage.setItem('vfm.theme',JSON.stringify('unsupported')));
+  await page.reload();
+  assert.equal(await theme(),'dark');
+});
