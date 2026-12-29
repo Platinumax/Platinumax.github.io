@@ -211,7 +211,10 @@
         if (!overrides[item.id]) { return item; }
         var copy = {};
         Object.keys(item).forEach(function (key) { copy[key] = item[key]; });
-        copy.votes = overrides[item.id];
+        var observation = overrides[item.id];
+        // Filmix signed score is independent from the vote counters; never fabricate it.
+        copy.votes = { signed: typeof observation.signed === 'number' ? observation.signed :
+          item.votes && item.votes.signed, likes: observation.likes, dislikes: observation.dislikes };
         return copy;
       });
       var ranked = rankFeatured(cards, history, now, featuredReserve);
@@ -230,7 +233,7 @@
           votes.likes < 0 || votes.dislikes < 0) { return null; }
       var now = Date.now();
       var recent = recentVotes(site, now).filter(function (row) { return String(row.id) !== String(id); });
-      recent.push({ id: id, at: now, votes: { signed: typeof votes.signed === 'number' ? votes.signed : votes.likes - votes.dislikes,
+      recent.push({ id: id, at: now, votes: { signed: typeof votes.signed === 'number' && isFinite(votes.signed) ? votes.signed : undefined,
         likes: votes.likes, dislikes: votes.dislikes } });
       storage.set(voteKey(site), recent.slice(-200));
       var result = savedFeatured(site, now);
