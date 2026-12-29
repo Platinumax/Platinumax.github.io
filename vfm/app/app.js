@@ -26,7 +26,11 @@
   var catalogFacets = null;
   var facetListeners = null;
   var choicePopup = null;
-  var seekSteps = [1, 5, 10, 30, 60];
+  var seekSteps = [0.25, 0.5, 0.75, 1, 5, 10, 30, 60];
+  // Experimental fractional second steps; the decoder may seek less precisely.
+  function seekStepLabel(step) {
+    return String(step).replace('.', ',') + ' сек';
+  }
   var seekStep = storage.get('seekStep', 10);
   var preferredQualityCap = core.qualityCap(storage.get('preferredQuality', 1080));
   var theme = storage.get('theme', 'dark') === 'light' ? 'light' : 'dark';
@@ -36,6 +40,7 @@
   var timerNow = window.performance && typeof window.performance.now === 'function' ?
     function () { return window.performance.now(); } : Date.now;
   var legacyPauseFrame = /Chrome\/38\./.test(window.navigator.userAgent) && /Web[O0]S|WebAppManager/i.test(window.navigator.userAgent);
+  if (seekStep === 0.04 || seekStep === 0.08) { seekStep = 1; storage.set('seekStep', seekStep); }
   if (seekSteps.indexOf(seekStep) === -1) { seekStep = 10; }
 
   var examples = [
@@ -1919,7 +1924,7 @@
     activePlayer = player;
     updateToggle();
     var stepField = selectField(skips, 'seek-step', 'Шаг перемотки', seekSteps.map(function (step) {
-      return [String(step), step + ' сек'];
+      return [String(step), seekStepLabel(step)];
     }), String(seekStep), true);
     var rewind = button(skips, 'rewind', '', function () { seek(-seekStep); }, 'player-small');
     el('span', 'skip-icon skip-left', null, rewind).setAttribute('aria-hidden', 'true');
@@ -2040,10 +2045,11 @@
     }
 
     function updateSeekLabels() {
-      rewindLabel.textContent = '−' + seekStep;
-      forwardLabel.textContent = '+' + seekStep;
-      rewind.setAttribute('aria-label', 'Назад на ' + seekStep + ' сек');
-      forward.setAttribute('aria-label', 'Вперёд на ' + seekStep + ' сек');
+      var shortStep = String(seekStep).replace('.', ',');
+      rewindLabel.textContent = '−' + shortStep;
+      forwardLabel.textContent = '+' + shortStep;
+      rewind.setAttribute('aria-label', 'Назад на ' + seekStepLabel(seekStep));
+      forward.setAttribute('aria-label', 'Вперёд на ' + seekStepLabel(seekStep));
       timeline.setAttribute('aria-label', 'Позиция просмотра. Удерживайте стрелку для ускорения и отпустите для перемотки.');
     }
 
