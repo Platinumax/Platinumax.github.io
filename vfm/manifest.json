@@ -1,14 +1,14 @@
 {
   "id": "io.github.platinumax.vfm",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "type": "web",
   "title": "VFM",
   "appDescription": "Стандартный клиент сайта Filmix для телевизоров LG с webOS.",
   "iconUri": "https://raw.githubusercontent.com/Platinumax/Platinumax.github.io/main/vfm/app/assets/icon-large.png",
   "sourceUrl": "https://github.com/Platinumax/Platinumax.github.io/tree/main/vfm",
-  "ipkUrl": "releases/io.github.platinumax.vfm_1.0.1_all.ipk",
+  "ipkUrl": "releases/io.github.platinumax.vfm_1.0.2_all.ipk",
   "ipkHash": {
-    "sha256": "8f6a40c6cb9a5fb6c6911da3ae91697696d2934c329538da3a72f674c617ff16"
+    "sha256": "6d7cac1485b7752900bd0a8337727ceaa8e12da93bfbd26ffb7bd943b24be4c5"
   },
-  "ipkSize": 2288342
+  "ipkSize": 2288340
 }

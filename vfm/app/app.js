@@ -26,8 +26,8 @@
   var catalogFacets = null;
   var facetListeners = null;
   var choicePopup = null;
-  var seekSteps = [0.25, 0.5, 0.75, 1, 5, 10, 30, 60];
-  // Experimental fractional second steps; the decoder may seek less precisely.
+  var seekSteps = [1, 5, 10, 30, 60];
+  // Sub-second native seeking proved too imprecise on legacy television decoders.
   function seekStepLabel(step) {
     return String(step).replace('.', ',') + ' сек';
   }
@@ -40,7 +40,7 @@
   var timerNow = window.performance && typeof window.performance.now === 'function' ?
     function () { return window.performance.now(); } : Date.now;
   var legacyPauseFrame = /Chrome\/38\./.test(window.navigator.userAgent) && /Web[O0]S|WebAppManager/i.test(window.navigator.userAgent);
-  if (seekStep === 0.04 || seekStep === 0.08) { seekStep = 1; storage.set('seekStep', seekStep); }
+  if (typeof seekStep === 'number' && seekStep > 0 && seekStep < 1) { seekStep = 1; storage.set('seekStep', seekStep); }
   if (seekSteps.indexOf(seekStep) === -1) { seekStep = 10; }
 
   var examples = [

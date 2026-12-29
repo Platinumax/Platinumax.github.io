@@ -333,39 +333,18 @@ test('accelerated timeline commits on release and one-second buttons preserve pa
   assert.equal(await byKey('seek-step').inputValue(), '1');
   assert.equal(await byKey('forward').getAttribute('aria-label'), 'Вперёд на 1 сек');
   assert.deepEqual(await byKey('seek-step').locator('option').evaluateAll(options => options.map(o => [o.value,o.textContent])),
-    [['0.25','0,25 сек'],['0.5','0,5 сек'],['0.75','0,75 сек'],['1','1 сек'],['5','5 сек'],['10','10 сек'],['30','30 сек'],['60','60 сек']]);
+    [['1','1 сек'],['5','5 сек'],['10','10 сек'],['30','30 сек'],['60','60 сек']]);
   async function expectPausedTime(seconds) {
     await page.waitForFunction(expected => {
       const v = document.querySelector('video');
       return v.paused && !v.seeking && Math.abs(v.currentTime - expected) < 0.005;
     }, seconds);
   }
-  await byKey('seek-step').focus();
-  await key(page, 13);
-  await key(page, 38);
-  await key(page, 38);
-  await key(page, 38);
-  await key(page, 13);
-  assert.equal(await byKey('seek-step').inputValue(), '0.25');
-  assert.equal(await byKey('forward').getAttribute('aria-label'), 'Вперёд на 0,25 сек');
   await byKey('forward').click();
-  await expectPausedTime(6.25);
+  await expectPausedTime(7);
   await byKey('rewind').click();
   await expectPausedTime(6);
-  await byKey('seek-step').selectOption('0.5');
-  assert.equal(await byKey('rewind').getAttribute('aria-label'), 'Назад на 0,5 сек');
-  assert.equal(await page.evaluate(() => localStorage.getItem('vfm.seekStep')), '0.5');
-  await byKey('forward').click();
-  await expectPausedTime(6.5);
-  await byKey('rewind').click();
-  await expectPausedTime(6);
-  await byKey('seek-step').selectOption('0.75');
-  assert.equal(await byKey('forward').getAttribute('aria-label'), 'Вперёд на 0,75 сек');
-  await byKey('forward').click();
-  await expectPausedTime(6.75);
-  await byKey('rewind').click();
-  await expectPausedTime(6);
-  await byKey('seek-step').selectOption('1');
+  assert.equal(await page.evaluate(() => localStorage.getItem('vfm.seekStep')), '1');
   await byKey('timeline').focus();
   await media.evaluate(video => {
     Object.defineProperty(video, 'duration', {value:6000, configurable:true});
@@ -431,6 +410,11 @@ test('accelerated timeline commits on release and one-second buttons preserve pa
   assert.equal(await page.locator('[data-key="retry-video"], [data-key="back-from-video"], [data-key="hide-player-controls"]').count(),0);
   await page.reload();
   assert.equal(await page.evaluate(() => localStorage.getItem('vfm.seekStep')), '1');
+  for(const old of ['0.04','0.08','0.25','0.5','0.75']){
+    await page.evaluate(value=>localStorage.setItem('vfm.seekStep',value),old);
+    await page.reload();
+    assert.equal(await page.evaluate(() => localStorage.getItem('vfm.seekStep')), '1');
+  }
 });
 
 test('legacy webOS paused seek repaints the video and stops muted refresh', { timeout: 21000 }, async t => {

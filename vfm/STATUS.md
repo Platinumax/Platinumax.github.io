@@ -441,3 +441,7 @@
 ## VFM 1.0.1 — live carousel and seek QA
 
 - Owner accepted the live carousel candidate on 2026-12-29. Verified IPK, 85 unit tests, 25 browser tests, voice bridge and Chromium 38. See REPORT-018.md. The stable 1.0.0 IPK remains available.
+
+## VFM 1.0.2 — штатная перемотка
+- Минимальный шаг 1 секунда; 5/10/30/60 с сохранены. Старое значение меньше 1 с автоматически мигрирует на 1 с.
+- Эксперимент настоящих кадров дал точные PTS на Меге, однако реальный 1080 Ultra работал слишком медленно и нестабильно. Экспериментальный декодер не включён в релиз; отдельная QA-ветка сохранена локально.
