@@ -1,0 +1,624 @@
+diff --git a/vfm/README.md b/vfm/README.md
+index 12b76d9..7348d55 100644
+--- a/vfm/README.md
++++ b/vfm/README.md
+@@ -28,7 +28,7 @@
+ 
+ VFM проверяет доступность сайта до отправки логина и пароля. Сеансы хранятся отдельно для каждого домена. При первом входе на другое зеркало введите данные для показанного адреса.
+ 
+-В версии 0.1.31 вверху начального каталога раздела **Все** показывается **Топ фильмов VFM**. Отбирается до 100 фильмов по данным самого Filmix: до 12 страниц по дате и до 12 по рейтингу, по 60 карточек на страницу. Основная подборка сохраняет приоритет свежих фильмов, затем включается качественный резерв до 240 дней, без IMDb и внешних рейтингов. Основной каталог ниже карусели, порядок Filmix, фильтры и поиск не изменены. Подборка обновляется в фоне и кэшируется отдельно для каждого зеркала на час; при сбое сохраняется доступ к штатной карусели. На пульте **←/→** перемещают выбор по карточкам, **OK** открывает карточку, **Back** возвращает на выбранный постер.
++В версии 0.1.31 вверху начального каталога раздела **Все** показывается **Топ фильмов VFM**. Отбирается до 100 фильмов по данным самого Filmix: до 12 страниц по дате и до 12 по рейтингу, по 60 карточек на страницу. Основная подборка сохраняет приоритет свежих фильмов, затем включается качественный резерв до 240 дней, без IMDb и внешних рейтингов. Основной каталог ниже карусели, порядок Filmix, фильтры и поиск не изменены. Подборка обновляется из Filmix при запуске и каждые 30 минут в начальном каталоге; после просмотра или возврата в приложение просроченная подборка обновляется сразу. Кэш отдельный для каждого зеркала. При сбое повтор через пять минут, сохраняются только ранее отфильтрованные кандидаты; необработанная карусель Filmix не подменяет топ VFM. Изменение голосов в карточке немедленно пересчитывает рекомендации, включая замену из качественного резерва, если он доступен. На пульте **←/→** перемещают выбор по карточкам, **OK** открывает карточку, **Back** возвращает на выбранный постер.
+ 
+ Фильтр: исходные пороги (до 90 дней, рейтинг ≥200, ≥400 голосов, ≥400 лайков, ≥60% положительных) или один из допусков свежих карточек: до 3 дней (50/60/30/55%), до 14 дней (50/125/100/70%), до 60 дней (200/200/200/85%). Итоговый балл — свежесть/рейтинг/лайки/доля положительных 30/20/15/35. Дата карточки — не дата премьеры. Если между наблюдениями дата изменилась более чем на сутки, а качество и отображаемый перевод не изменились, для сортировки используется предыдущая наблюдаемая дата; изменения рекламы по этому признаку не определяются. Дополнительные данные для отбора не запрашиваются по каждой отдельной карточке.
+ 
+diff --git a/vfm/app/app.js b/vfm/app/app.js
+index 36b837f..8ef142c 100644
+--- a/vfm/app/app.js
++++ b/vfm/app/app.js
+@@ -19,6 +19,9 @@
+   var activePlayer = null;
+   var catalogWindow = 72;
+   var featuredLimit = 100;
++  var featuredRequestedSites = Object.create(null);
++  var featuredCheckInterval = 30000;
++  var featuredRetry = 5 * 60 * 1000;
+   var restoreError = null;
+   var catalogFacets = null;
+   var facetListeners = null;
+@@ -317,7 +320,7 @@
+     view.firstPage = 1;
+     view.result = null;
+     view.featuredShelf = null;
+-    view.smartFeatured = null; view.smartFeaturedTried = false; view.smartFeaturedLoading = false;
++    view.smartFeatured = null; view.smartFeaturedNextAt = 0; view.smartFeaturedLoading = false;
+     view.smartFeaturedToken = (view.smartFeaturedToken || 0) + 1;
+     view.filterCursor = null;
+     view.resetFocus = key;
+@@ -349,44 +352,93 @@
+       !current.qualityMin && !current.translation && !current.translationId && typeof current.scoreAbove !== 'number';
+   }
+ 
++  function installSmartFeatured(current, result, key) {
++    var old = current.featuredShelf;
++    var items = result.items.slice(0, featuredLimit);
++    var offset = 0, slot = 0;
++    if (old && old.items.length && items.length) {
++      var selected = /^selection-(\d+)$/.exec(key || '');
++      var anchor = selected ? selected[1] : String(old.items[old.offset].id);
++      var oldIndex = old.items.map(function (item) { return String(item.id); }).indexOf(anchor);
++      var newIndex = items.map(function (item) { return String(item.id); }).indexOf(anchor);
++      if (oldIndex >= 0) { slot = (oldIndex - old.offset + old.items.length) % old.items.length; }
++      if (newIndex >= 0) { offset = (newIndex - slot + items.length) % items.length; }
++      else {
++        offset = Math.min(old.offset, items.length - 1);
++        if (selected) { key = 'selection-' + items[(offset + Math.min(slot, items.length - 1)) % items.length].id; }
++      }
++    }
++    if (!items.length && /^selection-/.test(key || '')) { key = 'cat-all'; }
++    current.smartFeatured = result;
++    current.featuredShelf = items.length ? { items: items, offset: offset, nextPage: 1, smart: true, more: false } : null;
++    return key;
++  }
++
++  function recordSmartVote(id, votes, site) {
++    if (!api.catalog.recordFeaturedVote || !site || api.site() !== site) { return; }
++    var result = api.catalog.recordFeaturedVote(id, votes, site);
++    if (!result) { return; }
++    stack.forEach(function (entry) {
++      var current = entry.view;
++      if (homeCatalogue(current) && current.smartFeatured) { entry.key = installSmartFeatured(current, result, entry.key); }
++    });
++    if (homeCatalogue(view) && view.smartFeatured) {
++      var key = installSmartFeatured(view, result, focusKey());
++      if (!view.filtersOpen && !choicePopup) { render(key); }
++    }
++  }
++
+   function prepareSmartFeatured(current) {
+-    if (!current.result || current.smartFeaturedTried || !api.catalog.smartFeatured || !api.site || !api.site()) { return; }
+-    current.smartFeaturedTried = true;
++    if (!current.result || current.smartFeaturedLoading || !api.catalog.smartFeatured || !api.site || !api.site() ||
++        !homeCatalogue(current) || current.filtersOpen || choicePopup || document.hidden || activePlayer || Date.now() < (current.smartFeaturedNextAt || 0)) { return; }
++    var site = api.site(), force = !featuredRequestedSites[site];
+     current.smartFeaturedLoading = true;
+     var token = current.smartFeaturedToken || 0;
+-    function active() { return view === current && homeCatalogue(current) && (current.smartFeaturedToken || 0) === token && !document.hidden; }
++    function active() { return view === current && homeCatalogue(current) && (current.smartFeaturedToken || 0) === token &&
++      !document.hidden && !activePlayer && !current.filtersOpen && !choicePopup && api.site() === site; }
+     window.setTimeout(function () {
+-      if (!active()) { if ((current.smartFeaturedToken || 0) === token) { current.smartFeaturedLoading = false; current.smartFeaturedTried = false; } return; }
++      if (!active()) { if ((current.smartFeaturedToken || 0) === token) { current.smartFeaturedLoading = false; } return; }
+       api.catalog.smartFeatured(function (error, result) {
+         if ((current.smartFeaturedToken || 0) !== token) { return; }
+         current.smartFeaturedLoading = false;
+-        if (!active()) { current.smartFeaturedTried = false; return; }
+-        var key = focusKey();
+-        // Never shift posters under the remote while the user is browsing the fallback shelf.
+-        if (!error && result && result.items.length && !/^selection-/.test(key || '') && !current.filtersOpen &&
+-            !(current.featuredShelf && current.featuredShelf.loading)) {
+-          current.smartFeatured = result;
+-          current.featuredShelf = null;
+-          render(key);
++        if (!active()) { current.smartFeaturedNextAt = 0; return; }
++        if (!error && result) { featuredRequestedSites[site] = true; }
++        current.smartFeaturedNextAt = error || !result ? Date.now() + (error && error.code === 'busy' ? featuredCheckInterval : featuredRetry) : result.retryAt || Date.now() + featuredRetry;
++        current.smartFeaturedError = !!error;
++        if (!error && result) {
++          var key = installSmartFeatured(current, result, focusKey());
++          if (!current.filtersOpen && !choicePopup) { render(key); }
+         } else {
+           var indicator = screen.querySelector('.featured-status');
+-          if (indicator) { indicator.textContent = ''; }
++          if (indicator) { indicator.textContent = 'Не удалось обновить топ фильмов'; }
+         }
+-      }, active);
++      }, active, force);
+     }, 0);
+   }
+ 
++  // Only the visible home catalogue may initiate network refreshes; returning from playback
++  // calls showCatalog again and immediately checks the deadline.
++  window.setInterval(function () {
++    if (homeCatalogue(view)) { prepareSmartFeatured(view); }
++  }, featuredCheckInterval);
++
+   function showCatalog() {
+     var current = view;
+     var isSearch = current.name === 'search';
+     if (isSearch) { title('Поиск'); }
+     else if (homeCatalogue(current) && current.result) {
++      if (!current.smartFeatured && api.catalog.cachedFeatured) {
++        var cached = api.catalog.cachedFeatured();
++        if (cached) { installSmartFeatured(current, cached, focusKey()); }
++      }
+       prepareSmartFeatured(current);
+       if (current.smartFeatured && current.smartFeatured.items.length) {
+         showFeatured(current, current.smartFeatured.items, true);
+-      } else if (current.result.featured && current.result.featured.length) {
+-        showFeatured(current, current.result.featured, false);
+-      } else { catalogHeading(current.result.items[0]); }
++      } else {
++        title('Рекомендации VFM');
++        el('p', 'featured-status', current.smartFeaturedLoading ? 'Обновляем топ фильмов…' :
++          current.smartFeaturedError ? 'Не удалось обновить топ фильмов' : 'Нет фильмов, соответствующих критериям', screen);
++      }
+     } else { catalogHeading(current.result && current.result.items[0]); }
+     if (isSearch) {
+       var form = el('form', 'search', null, screen);
+@@ -606,7 +658,7 @@
+       if (view !== current) { return; }
+       var indicator = screen.querySelector('.featured-status');
+       if (!indicator) { return; }
+-      indicator.textContent = current.smartFeaturedLoading && !shelf.smart ? 'Обновляем топ фильмов…' : shelf.loading ? 'Загружаем ещё фильмы…' :
++      indicator.textContent = current.smartFeaturedLoading ? 'Обновляем топ фильмов…' : shelf.loading ? 'Загружаем ещё фильмы…' :
+         shelf.failed ? 'Подборка не загрузилась полностью. Нажмите вправо ещё раз.' : shelf.smart ? ' · ' + items.length + ' фильмов' : '';
+     }
+     function loadMore() {
+@@ -685,7 +737,7 @@
+     tile.voteId = item.id;
+     tile.voteUrl = smart && item.votes ? '' : item.page;
+     if (item.votes) { paintFeaturedVotes(tile, item.votes); }
+-    paintVotes(tile);
++    if (!smart) { paintVotes(tile); }
+   }
+ 
+   function readFacets(done) {
+@@ -1094,6 +1146,7 @@
+   }
+ 
+   function showRating(current, container) {
++    var voteSite = api.site && api.site();
+     var item = current.item;
+     var counts = current.votes;
+     var hasWebsite = api.rate && item.page && !item.example;
+@@ -1152,6 +1205,7 @@
+       current.voteDirection = result.direction;
+       item.votes = current.votes = result.votes;
+       loadMetadata.remember(item.id, result.votes);
++      recordSmartVote(item.id, result.votes, voteSite);
+     }
+   }
+ 
+@@ -1225,13 +1279,17 @@
+     updateDetailText(current);
+     if (item.page && !current.synopsisStarted) {
+       current.synopsisStarted = true;
+-      loadMetadata(item.page, function (page) {
++      var detailSite = api.site && api.site();
++      loadMetadata(item.page, function (page, confirmedVotes) {
+         if (!page) { return; }
+         current.description = page.description;
+         if (page.genres && page.genres.length) { item.genres = page.genres; }
+         if (page.premiere) { item.premiere = page.premiere; }
+         if (page.facts && page.facts.length) { item.facts = page.facts; }
+-        if (current.voteDirection === undefined && !current.voteWaiting) { current.votes = page.votes || current.votes; }
++        if (current.voteDirection === undefined && !current.voteWaiting) {
++          current.votes = page.votes || current.votes;
++          if (page.votes && confirmedVotes) { recordSmartVote(item.id, page.votes, detailSite); }
++        }
+         if (view === current) {
+           updateDetailText(current);
+           window.setTimeout(function () { refreshRating(current); }, 0);
+@@ -1688,7 +1746,7 @@
+         page.request = (page.request || 0) + 1;
+         page.result = null; page.loading = false; page.error = null; page.page = 1;
+         page.genres = []; page.featuredShelf = null; page.filterCursor = null;
+-        page.smartFeatured = null; page.smartFeaturedTried = false; page.smartFeaturedLoading = false;
++        page.smartFeatured = null; page.smartFeaturedNextAt = 0; page.smartFeaturedLoading = false;
+         page.smartFeaturedToken = (page.smartFeaturedToken || 0) + 1;
+       });
+     }
+@@ -2460,7 +2518,7 @@
+       if (voteScan !== null) { window.clearTimeout(voteScan); voteScan = null; }
+       loadMetadata.visible([]);
+       if (activePlayer) { activePlayer.cancelSeek(); activePlayer.pause(); }
+-    } else { scheduleVotes(); }
++    } else { scheduleVotes(); if (homeCatalogue(view)) { prepareSmartFeatured(view); } }
+   });
+   window.addEventListener('popstate', function () {
+     try { window.history.pushState({ vfm: true }, ''); } catch (error) { /* The remote Back key still works. */ }
+diff --git a/vfm/app/filmix.js b/vfm/app/filmix.js
+index 0fc32b8..c362f7c 100644
+--- a/vfm/app/filmix.js
++++ b/vfm/app/filmix.js
+@@ -418,7 +418,7 @@
+         if (keys.length > 144) { delete cache[keys.shift()]; }
+         active -= 1;
+         delete pending[id];
+-        job.listeners.forEach(function (done) { done(page); });
++        job.listeners.forEach(function (done) { done(page, !!(valid && counts)); });
+         run();
+       });
+     }
+diff --git a/vfm/app/site-catalog.js b/vfm/app/site-catalog.js
+index dd40a89..ba3affa 100644
+--- a/vfm/app/site-catalog.js
++++ b/vfm/app/site-catalog.js
+@@ -5,7 +5,9 @@
+   var hosts = window.VFMHosts;
+   var filterPageSize = 16;
+   var sourcePageLimit = 12;
+-  var featuredTTL = 60 * 60 * 1000;
++  var featuredTTL = 30 * 60 * 1000;
++  var featuredRetry = 5 * 60 * 1000;
++  var featuredReserve = 160;
+   var day = 86400000;
+ 
+   function absolute(url, site) {
+@@ -141,7 +143,7 @@
+ 
+   // Same admission thresholds and weights as the verified VFM laboratory Balance preset.
+   // Previous dates are only used for sorting; changed quality/translation starts a new freshness observation.
+-  function rankFeatured(items, previous, now) {
++  function rankFeatured(items, previous, now, limit) {
+     var maxRating = 1, maxLikes = 1, seen = Object.create(null), history = Object.create(null);
+     var pool = [];
+     items.forEach(function (item) {
+@@ -180,21 +182,71 @@
+     pool.sort(function (a, b) {
+       return a.tier - b.tier || b.score - a.score || b.item.votes.likes - a.item.votes.likes || a.age - b.age || a.item.id - b.item.id;
+     });
+-    return { items: pool.slice(0, 100).map(function (entry) { return entry.item; }), history: history };
++    return { items: pool.slice(0, limit || 100).map(function (entry) { return entry.item; }), history: history };
+   }
+ 
+   function create(call, mobile, storage, activeSite) {
+     var smartPending = Object.create(null);
+-    function smartFeatured(done, active) {
++    function featuredKey(site) { return 'smart-featured-v4@' + site; }
++    function previousFeatured(site) {
++      return storage.get(featuredKey(site), null) || storage.get('smart-featured-v3@' + site, null) ||
++        storage.get('smart-featured-v2@' + site, null) || storage.get('smart-featured-v1@' + site, null);
++    }
++    function voteKey(site) { return 'smart-featured-votes@' + site; }
++    function recentVotes(site, now) {
++      var saved = storage.get(voteKey(site), []);
++      return Array.isArray(saved) ? saved.filter(function (row) {
++        return row && row.at <= now && now - row.at < featuredTTL;
++      }) : [];
++    }
++    function mergeFeatured(old, fresh) {
++      var byId = Object.create(null);
++      old.concat(fresh).forEach(function (item) { if (item && item.id) { byId[item.id] = item; } });
++      return Object.keys(byId).map(function (id) { return byId[id]; });
++    }
++    function featuredResult(site, source, history, now, at, retryAt, cached) {
++      var overrides = Object.create(null);
++      recentVotes(site, now).forEach(function (row) { overrides[row.id] = row.votes; });
++      var cards = source.map(function (item) {
++        if (!overrides[item.id]) { return item; }
++        var copy = {};
++        Object.keys(item).forEach(function (key) { copy[key] = item[key]; });
++        var observation = overrides[item.id];
++        // Filmix signed score is independent from the vote counters; never fabricate it.
++        copy.votes = { signed: typeof observation.signed === 'number' ? observation.signed :
++          item.votes && item.votes.signed, likes: observation.likes, dislikes: observation.dislikes };
++        return copy;
++      });
++      var ranked = rankFeatured(cards, history, now, featuredReserve);
++      return { site: site, at: at, retryAt: retryAt, cached: cached, items: ranked.items.slice(0, 100),
++        candidates: ranked.items, history: ranked.history };
++    }
++    function savedFeatured(site, now) {
++      var previous = previousFeatured(site);
++      if (!previous || !Array.isArray(previous.items) || now - previous.at >= 3 * day || previous.at > now) { return null; }
++      return featuredResult(site, previous.candidates || previous.items, previous.history, now, previous.at,
++        previous.retryAt || previous.at + featuredTTL, true);
++    }
++    function recordFeaturedVote(id, votes, site) {
++      if (!site || site !== activeSite() || !id || !votes || typeof votes.likes !== 'number' ||
++          typeof votes.dislikes !== 'number' || !isFinite(votes.likes) || !isFinite(votes.dislikes) ||
++          votes.likes < 0 || votes.dislikes < 0) { return null; }
++      var now = Date.now();
++      var recent = recentVotes(site, now).filter(function (row) { return String(row.id) !== String(id); });
++      recent.push({ id: id, at: now, votes: { signed: typeof votes.signed === 'number' && isFinite(votes.signed) ? votes.signed : undefined,
++        likes: votes.likes, dislikes: votes.dislikes } });
++      storage.set(voteKey(site), recent.slice(-200));
++      var result = savedFeatured(site, now);
++      if (!result) { return null; }
++      storage.set(featuredKey(site), result);
++      return result;
++    }
++    function smartFeatured(done, active, force) {
+       var site = activeSite();
+       if (!site) { done({ code: 'site_changed' }); return; }
+-      var key = 'smart-featured-v3@' + site;
+-      var saved = storage.get(key, null), now = Date.now();
+-      var previous = saved || storage.get('smart-featured-v2@' + site, null) || storage.get('smart-featured-v1@' + site, null);
+-      // Old caches may contain the rejected weak reserve; reapply current gates before fallback.
+-      var cached = previous && Array.isArray(previous.items) && previous.items.length && now - previous.at < 3 * day ?
+-        rankFeatured(previous.items, previous.history, now).items : [];
+-      if (saved && cached.length && now - saved.at < featuredTTL) { done(null, { items: cached, cached: true }); return; }
++      var key = featuredKey(site), now = Date.now();
++      var previous = previousFeatured(site), cached = savedFeatured(site, now);
++      if (!force && storage.get(key, null) && cached && now < cached.retryAt) { done(null, cached); return; }
+       if (smartPending[site]) { done({ code: 'busy' }); return; }
+       smartPending[site] = true;
+       var currentYear = new Date(now).getUTCFullYear();
+@@ -207,14 +259,14 @@
+         finished = true;
+         delete smartPending[site];
+         if (!isActive()) { done({ code: 'site_changed' }); return; }
+-        var ranked = rankFeatured(items, previous && previous.history, Date.now());
+-        if (ranked.items.length && (!failed || ranked.items.length >= cached.length)) {
+-          // A partial batch may be useful even when a later page times out, but retry sooner.
+-          storage.set(key, { at: Date.now() - (failed ? featuredTTL - 5 * 60 * 1000 : 0), items: ranked.items, history: ranked.history });
+-          done(null, { items: ranked.items, cached: false }); return;
+-        }
+-        if (cached.length) { done(null, { items: cached, cached: true }); return; }
+-        done(error || { code: 'response' });
++        var now = Date.now(), latest = savedFeatured(site, now);
++        // Fresh rows always replace old rows, including negative ratings. Never resurrect rejected cached films.
++        var source = mergeFeatured(failed && latest ? latest.candidates : [], items);
++        if (failed && !items.length && !latest) { done(error || { code: 'response' }); return; }
++        var result = featuredResult(site, source, previous && previous.history, now,
++          failed && latest ? latest.at : now, now + (failed ? featuredRetry : featuredTTL), failed);
++        storage.set(key, result);
++        done(null, result);
+       }
+       function next() {
+         if (!isActive()) { finish({ code: 'site_changed' }); return; }
+@@ -224,7 +276,7 @@
+         function complete() {
+           pending -= 1;
+           if (pending) { return; }
+-          if (page >= 6 && rankFeatured(items, previous && previous.history, Date.now()).items.length >= 100) { finish(null); return; }
++          if (page >= 6 && featuredResult(site, mergeFeatured([], items), previous && previous.history, Date.now(), now, now, false).candidates.length >= featuredReserve) { finish(null); return; }
+           page += 1; next();
+         }
+         streams.forEach(function (stream) {
+@@ -386,6 +438,8 @@
+       });
+     }
+     catalog.smartFeatured = smartFeatured;
++    catalog.cachedFeatured = function () { var site = activeSite(); return site ? savedFeatured(site, Date.now()) : null; };
++    catalog.recordFeaturedVote = recordFeaturedVote;
+     return catalog;
+   }
+ 
+diff --git a/vfm/test/browser.cjs b/vfm/test/browser.cjs
+index 7df6c55..99ead20 100644
+--- a/vfm/test/browser.cjs
++++ b/vfm/test/browser.cjs
+@@ -659,7 +659,7 @@ test('website profile, combined rating filter, and sanitized trace through the s
+   assert.match(await page.locator('.trace-details').textContent(), /HTTP 200.*POST https:\/\/filmix\.gg.*login_password=\[скрыто\]/s);
+ });
+ 
+-test('Filmix shelf restores focus and lazily grows to 50 distinct items in site order', { timeout: 28000 }, async t => {
++test('failed Balance request never displays unfiltered Filmix shelf', { timeout: 28000 }, async t => {
+   const page = await browserPage(t);
+   await page.route('https://**/*', route => route.abort());
+   await page.route('https://filmix.gg/film/triller/701-fixture.html', route => route.fulfill({
+@@ -691,48 +691,11 @@ test('Filmix shelf restores focus and lazily grows to 50 distinct items in site
+       setTimeout(() => this.onservicecallback?.(JSON.stringify(reply)), 20);
+     };
+   });
+-  const byKey = name => page.locator(`[data-key="${name}"]`);
+-  const focus = () => page.evaluate(() => document.activeElement.getAttribute('data-key'));
+-  const catalogueReads = () => page.evaluate(() => window.shelfCataloguePages);
+   await page.goto(index);
+-  await byKey('selection-701').waitFor();
+-  assert.equal(await page.locator('.featured-card').count(), 7);
+-  assert.equal(await byKey('selection-701').locator('.featured-name').textContent(), 'Подборка 701');
+-  await byKey('selection-701').getByText('-5', { exact: true }).waitFor();
+-  assert.equal(await byKey('selection-701').locator('.featured-votes').textContent(), '▲ 4 · ▼ 9');
+-  assert.equal(await byKey('selection-701').locator('.rating-badge').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(255, 41, 61)');
+-  await byKey('selection-702').getByText('0', { exact: true }).waitFor();
+-  assert.equal(await byKey('selection-702').locator('.rating-badge').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(24, 20, 29)');
+-  await byKey('selection-707').focus();
+-  await page.keyboard.press('ArrowRight');
+-  assert.equal(await focus(), 'selection-708');
+-  assert.equal(await page.locator('.featured-card').first().getAttribute('data-key'), 'selection-702');
+-  await page.keyboard.press('Enter');
+-  await page.getByRole('heading', { name: 'Подборка 708', exact: true }).waitFor();
+-  await key(page, 461);
+-  await byKey('selection-708').waitFor();
+-  assert.equal(await focus(), 'selection-708');
+-  await byKey('selection-prev').click();
+-  assert.equal(await page.locator('.featured-card').first().getAttribute('data-key'), 'selection-701');
+-  assert.deepEqual(await catalogueReads(), []);
+-  await byKey('selection-701').focus();
+-  for (let id = 702; id <= 750; id++) {
+-    await page.keyboard.press('ArrowRight');
+-    if (id === 718) {
+-      await page.getByText('Подборка не загрузилась полностью.', { exact: false }).waitFor();
+-      assert.deepEqual(await catalogueReads(), [1]);
+-    }
+-    if (id === 721 || id === 736) { await byKey(`selection-${id}`).waitFor(); }
+-    assert.equal(await focus(), `selection-${id}`);
+-  }
+-  assert.deepEqual(await catalogueReads(), [1, 1, 2]);
+-  assert.equal(await page.locator('.featured-card').count(), 7);
+-  await page.keyboard.press('ArrowRight');
+-  assert.equal(await focus(), 'selection-701');
+-  assert.deepEqual(await catalogueReads(), [1, 1, 2]);
+-  await byKey('cat-s0').click();
+-  await byKey('item-721').waitFor();
++  await page.getByText('Не удалось обновить топ фильмов', {exact:true}).waitFor();
+   assert.equal(await page.locator('.featured-card').count(), 0);
++  await page.locator('[data-key="item-200"]').waitFor();
++  assert.deepEqual(await page.evaluate(() => window.shelfCataloguePages), []);
+ });
+ 
+ test('film and series cards reflect confirmed votes and preserve counts on refusal', { timeout: 25000 }, async t => {
+@@ -1121,8 +1084,15 @@ test('live HTTPS Filmix catalog, search and guest media options in Edge', { skip
+ test('Balance replaces only the homepage carousel and caches bounded Filmix requests', { timeout: 25000 }, async t => {
+   const page = await browserPage(t);
+   await page.route('https://**/*', route => route.abort());
++  await page.route('https://filmix.gg/film/drama/701-fixture.html', route => route.fulfill({
++    headers:{'access-control-allow-origin':'*'},
++    body:'<span id="ratig-layer-701" itemprop="aggregateRating"><span class="rateinf ratePos">79</span><span class="rateinf rateNeg">121</span></span>'
++  }));
+   await page.addInitScript(() => {
+     window.poolReads = [];
++    window.poolOffset = 0;
++    const realNow = Date.now.bind(Date);
++    Date.now = () => realNow() + window.poolOffset;
+     window.PalmServiceBridge = function () {};
+     const year = new Date().getUTCFullYear();
+     const article = (id, name, age, rating, likes, dislikes, section = 'film') => {
+@@ -1145,7 +1115,7 @@ test('Balance replaces only the homepage carousel and caches bounded Filmix requ
+       if(method==='catalog') {
+         if(data.featuredPool) {
+           window.poolReads.push([data.page,data.sort||'',data.site]);
+-          out.featuredPool=true; out.cards=rc.join(''); out.next=true;
++          out.featuredPool=true; out.cards=(window.poolOffset ? [article(709,'Новый фильм',1,300,400,30), ...rc.filter((_,i)=>i!==0)] : rc).join(''); out.next=true;
+         } else {
+           out.cards=article(800,'Первый оригинальный',1,0,1,1)+article(801,'Второй оригинальный',1,0,1,1,'seria');
+           out.featured=original;out.next=false;
+@@ -1169,15 +1139,24 @@ test('Balance replaces only the homepage carousel and caches bounded Filmix requ
+   await page.locator('[data-key="selection-701"]').focus();
+   await page.keyboard.press('Enter');
+   await page.getByRole('heading',{name:'Клэйфейс',exact:true}).waitFor();
++  await page.getByText('79', {exact:false}).first().waitFor();
+   await key(page,461);
+-  assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('data-key')),'selection-701');
+-  assert.equal(await page.locator('.featured-card').count(),7);
++  assert.equal(await page.locator('[data-key="selection-701"]').count(),0);
++  assert.equal(await page.locator('.featured-card').count(),6);
++  assert.match(await page.evaluate(()=>document.activeElement.getAttribute('data-key')), /^selection-\d+$/);
+   await page.locator('[data-key="cat-s0"]').click();
+   await page.locator('[data-key="item-800"]').waitFor();
+   assert.equal(await page.locator('.featured-card').count(),0);
+   await page.locator('[data-key="cat-all"]').click();
+   await page.getByRole('heading',{name:'Топ фильмов VFM',exact:true}).waitFor();
+   assert.deepEqual(await page.evaluate(()=>window.poolReads),reads);
++  // After a long viewing/navigation session, returning to the home view refreshes the pool.
++  await page.locator('[data-key="nav-history"]').click();
++  await page.evaluate(()=>{ window.poolOffset=31*60000; });
++  await key(page,461);
++  await page.getByText('Новый фильм',{exact:true}).waitFor();
++  assert.equal(await page.locator('[data-key="selection-701"]').count(),0);
++  assert((await page.evaluate(()=>window.poolReads)).length > reads.length);
+ });
+ 
+ 
+diff --git a/vfm/test/featured-refresh.test.cjs b/vfm/test/featured-refresh.test.cjs
+new file mode 100644
+index 0000000..51fc210
+--- /dev/null
++++ b/vfm/test/featured-refresh.test.cjs
+@@ -0,0 +1,123 @@
++const assert = require('node:assert/strict');
++const { test } = require('node:test');
++const { readFileSync } = require('node:fs');
++const vm = require('node:vm');
++const core = require('../app/core');
++const hosts = require('../service/hosts');
++const source = readFileSync(require.resolve('../app/site-catalog.js'), 'utf8');
++const minute = 60000, start = Date.parse('2026-12-29T19:20:00Z');
++function harness() {
++  let now = start, site = 'filmix.gg', reads = 0, response = null;
++  const data = new Map();
++  const storage = { get: (k, fallback) => data.has(k) ? JSON.parse(data.get(k)) : fallback,
++    set: (k, v) => data.set(k, JSON.stringify(v)) };
++  function article(row) {
++    const field = value => ({ textContent: String(value), getAttribute: () => String(value) });
++    return { getAttribute: () => String(row.id), querySelectorAll: () => [], querySelector(sel) {
++      if (sel === 'h2.name a[href], a[itemprop="url"][href]') return field('/film/drama/' + row.id + '-test.html');
++      return ({'h2.name':field(row.title),'.item.year':field('2026'),'.like .count':field(row.votes.signed),
++        '.ratePos':field(row.votes.likes),'.rateNeg':field(row.votes.dislikes),
++        'time.date[datetime]':field(new Date(row.updatedAt).toISOString()),'.quality':field('WEB-DLRip 2160')})[sel] || null;
++    } };
++  }
++  const document = {createElement: () => ({content: {querySelectorAll: sel =>
++    sel === 'article.shortstory[data-id]' ? (response || []).map(article) : []}})};
++  const window = { VFMCore: core, VFMHosts: hosts };
++  vm.runInNewContext(source, { window, document, Date: class extends Date { static now() { return now; } } });
++  const api = window.VFMSiteCatalog.create((method, request, done) => {
++    reads++;
++    if (response === null) return done({code:'network'});
++    done(null, {site, featuredPool:true, cards:'fixture', navigation:'', empty:!response.length, next:false});
++  }, null, storage, () => site);
++  return { api, storage, at: n => { now = start+n*minute; }, response: rows => { response=rows; },
++    reads: () => reads, site: value => { site=value; }, get: force => {
++      let out, err; api.smartFeatured((e,r) => {err=e;out=r;}, () => true, force);
++      return {err,out};
++    } };
++}
++const card = (id, signed=300, likes=450, dislikes=20) => ({
++  id, section:'s0', page:'https://filmix.gg/film/drama/'+id+'-test.html', title:String(id), year:2026,
++  updatedAt:start-86400000, qualityLabel:'WEB-DLRip 2160', votes:{signed,likes,dislikes}
++});
++const ids = r => Array.from(r.items, x => x.id);
++test('negative detail rating removes the card, backfills from reserve and survives restart/cache read', () => {
++  const h=harness(), candidates=Array.from({length:105},(_,i)=>card(i+1));
++  h.storage.set('smart-featured-v4@filmix.gg',{at:start,retryAt:start+30*minute,items:candidates.slice(0,100),candidates});
++  assert.equal(ids(h.api.cachedFeatured()).length,100);
++  const updated=h.api.recordFeaturedVote(1,{likes:79,dislikes:121},'filmix.gg');
++  assert.equal(updated.items.length,100);
++  assert(!ids(updated).includes(1)); assert(ids(updated).includes(101));
++  assert(!ids(h.get(false).out).includes(1)); assert.equal(h.reads(),0);
++  assert(!ids(h.api.cachedFeatured()).includes(1));
++});
++test('startup forces network despite valid cache; thirty minute TTL, new and empty batches replace old data', () => {
++  const h=harness();
++  h.storage.set('smart-featured-v4@filmix.gg',{at:start,retryAt:start+30*minute,items:[card(1)]});
++  h.response([card(2)]);
++  assert.deepEqual(ids(h.get(true).out),[2]); assert.equal(h.reads(),2);
++  h.at(29); assert.deepEqual(ids(h.get(false).out),[2]); assert.equal(h.reads(),2);
++  h.at(31); h.response([card(3),card(2,-42,79,121)]);
++  assert.deepEqual(ids(h.get(false).out),[3]); assert.equal(h.reads(),4);
++  h.at(62); h.response([]); assert.deepEqual(ids(h.get(false).out),[]); assert.equal(h.reads(),6);
++  assert.deepEqual(ids(h.api.cachedFeatured()),[]);
++});
++test('recent card votes override stale list responses and never cross mirrors', () => {
++  const h=harness();
++  h.response([card(1),card(2)]); h.get(true);
++  h.api.recordFeaturedVote(1,{likes:79,dislikes:121},'filmix.gg');
++  assert.deepEqual(ids(h.get(true).out),[2]);
++  h.site('filmix.moe');
++  assert.equal(h.api.recordFeaturedVote(2,{likes:79,dislikes:121},'filmix.gg'),null);
++  assert.deepEqual(ids(h.get(true).out),[1,2]);
++});
++test('failure uses filtered saved candidates and retries five minutes later', () => {
++  const h=harness();
++  h.response([card(1),card(2)]); h.get(true);
++  h.api.recordFeaturedVote(1,{likes:79,dislikes:121},'filmix.gg');
++  h.at(31); h.response(null);
++  const failed=h.get(false).out;
++  assert.deepEqual(ids(failed),[2]); assert.equal(failed.retryAt,start+36*minute);
++  const reads=h.reads();
++  h.at(34); assert.deepEqual(ids(h.get(false).out),[2]); assert.equal(h.reads(),reads);
++  h.at(37); h.response([card(3)]); assert.deepEqual(ids(h.get(false).out),[3]);
++});
++
++test('UI keeps focused recommendation during a refresh and picks a valid neighbour when it is rejected', () => {
++  const app = readFileSync(require.resolve('../app/app.js'), 'utf8');
++  const ctx = {featuredLimit:100};
++  vm.runInNewContext(app.slice(app.indexOf('  function installSmartFeatured('),app.indexOf('  function recordSmartVote(')),ctx);
++  const old = {items:[card(1),card(2),card(3),card(4)],offset:1};
++  const view = {featuredShelf:old};
++  assert.equal(ctx.installSmartFeatured(view,{items:[card(4),card(3),card(2),card(5)]},'selection-3'),'selection-3');
++  assert.equal(view.featuredShelf.items[(view.featuredShelf.offset+1)%4].id,3);
++  const key=ctx.installSmartFeatured(view,{items:[card(4),card(2),card(5)]},'selection-3');
++  assert.notEqual(key,'selection-3');
++  assert(view.featuredShelf.items.some(x=>'selection-'+x.id===key));
++  assert.equal(ctx.installSmartFeatured(view,{items:[]},key),'cat-all');
++});
++test('UI retries at deadline and never initiates an update in playback or when hidden', () => {
++  const app=readFileSync(require.resolve('../app/app.js'),'utf8');
++  let now=start, reads=0, activeResult;
++  const view={name:'catalog',result:{},smartFeaturedNextAt:0};
++  const ctx={view,activePlayer:null,choicePopup:null,document:{hidden:false},featuredRequestedSites:{},featuredRetry:5*minute,
++    featuredCheckInterval:30000,Date:{now:()=>now},homeCatalogue:x=>x.name==='catalog',window:{setTimeout:fn=>fn()},
++    focusKey:()=> 'selection-1',installSmartFeatured:(_v,_r,k)=>k,render:()=>{},
++    api:{site:()=> 'filmix.gg',catalog:{smartFeatured:(done,active,force)=>{
++      assert(active());reads++;activeResult=force;done(null,{items:[card(1)],retryAt:now+30*minute});
++    }}}};
++  vm.runInNewContext(app.slice(app.indexOf('  function prepareSmartFeatured('),app.indexOf('  // Only the visible home catalogue')),ctx);
++  ctx.prepareSmartFeatured(view);assert.equal(reads,1);assert.equal(activeResult,true);
++  now+=29*minute;ctx.prepareSmartFeatured(view);assert.equal(reads,1);
++  now+=2*minute;ctx.activePlayer={};ctx.prepareSmartFeatured(view);assert.equal(reads,1);
++  ctx.activePlayer=null;ctx.document.hidden=true;ctx.prepareSmartFeatured(view);assert.equal(reads,1);
++  ctx.document.hidden=false;ctx.prepareSmartFeatured(view);assert.equal(reads,2);assert.equal(activeResult,false);
++});
++
++test('a count-only detail response does not synthesize the independent Filmix signed score', () => {
++  const h=harness();
++  h.response([card(1,359,450,20)]);
++  h.get(true);
++  const result=h.api.recordFeaturedVote(1,{likes:480,dislikes:22},'filmix.gg');
++  assert.equal(result.items[0].votes.signed,359);
++  assert.equal(result.items[0].votes.likes,480);
++});
