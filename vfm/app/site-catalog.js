@@ -5,7 +5,9 @@
   var hosts = window.VFMHosts;
   var filterPageSize = 16;
   var sourcePageLimit = 12;
-  var featuredTTL = 60 * 60 * 1000;
+  var featuredTTL = 30 * 60 * 1000;
+  var featuredRetry = 5 * 60 * 1000;
+  var featuredReserve = 160;
   var day = 86400000;
 
   function absolute(url, site) {
@@ -141,7 +143,7 @@
 
   // Same admission thresholds and weights as the verified VFM laboratory Balance preset.
   // Previous dates are only used for sorting; changed quality/translation starts a new freshness observation.
-  function rankFeatured(items, previous, now) {
+  function rankFeatured(items, previous, now, limit) {
     var maxRating = 1, maxLikes = 1, seen = Object.create(null), history = Object.create(null);
     var pool = [];
     items.forEach(function (item) {
@@ -180,21 +182,71 @@
     pool.sort(function (a, b) {
       return a.tier - b.tier || b.score - a.score || b.item.votes.likes - a.item.votes.likes || a.age - b.age || a.item.id - b.item.id;
     });
-    return { items: pool.slice(0, 100).map(function (entry) { return entry.item; }), history: history };
+    return { items: pool.slice(0, limit || 100).map(function (entry) { return entry.item; }), history: history };
   }
 
   function create(call, mobile, storage, activeSite) {
     var smartPending = Object.create(null);
-    function smartFeatured(done, active) {
+    function featuredKey(site) { return 'smart-featured-v4@' + site; }
+    function previousFeatured(site) {
+      return storage.get(featuredKey(site), null) || storage.get('smart-featured-v3@' + site, null) ||
+        storage.get('smart-featured-v2@' + site, null) || storage.get('smart-featured-v1@' + site, null);
+    }
+    function voteKey(site) { return 'smart-featured-votes@' + site; }
+    function recentVotes(site, now) {
+      var saved = storage.get(voteKey(site), []);
+      return Array.isArray(saved) ? saved.filter(function (row) {
+        return row && row.at <= now && now - row.at < featuredTTL;
+      }) : [];
+    }
+    function mergeFeatured(old, fresh) {
+      var byId = Object.create(null);
+      old.concat(fresh).forEach(function (item) { if (item && item.id) { byId[item.id] = item; } });
+      return Object.keys(byId).map(function (id) { return byId[id]; });
+    }
+    function featuredResult(site, source, history, now, at, retryAt, cached) {
+      var overrides = Object.create(null);
+      recentVotes(site, now).forEach(function (row) { overrides[row.id] = row.votes; });
+      var cards = source.map(function (item) {
+        if (!overrides[item.id]) { return item; }
+        var copy = {};
+        Object.keys(item).forEach(function (key) { copy[key] = item[key]; });
+        var observation = overrides[item.id];
+        // Filmix signed score is independent from the vote counters; never fabricate it.
+        copy.votes = { signed: typeof observation.signed === 'number' ? observation.signed :
+          item.votes && item.votes.signed, likes: observation.likes, dislikes: observation.dislikes };
+        return copy;
+      });
+      var ranked = rankFeatured(cards, history, now, featuredReserve);
+      return { site: site, at: at, retryAt: retryAt, cached: cached, items: ranked.items.slice(0, 100),
+        candidates: ranked.items, history: ranked.history };
+    }
+    function savedFeatured(site, now) {
+      var previous = previousFeatured(site);
+      if (!previous || !Array.isArray(previous.items) || now - previous.at >= 3 * day || previous.at > now) { return null; }
+      return featuredResult(site, previous.candidates || previous.items, previous.history, now, previous.at,
+        previous.retryAt || previous.at + featuredTTL, true);
+    }
+    function recordFeaturedVote(id, votes, site) {
+      if (!site || site !== activeSite() || !id || !votes || typeof votes.likes !== 'number' ||
+          typeof votes.dislikes !== 'number' || !isFinite(votes.likes) || !isFinite(votes.dislikes) ||
+          votes.likes < 0 || votes.dislikes < 0) { return null; }
+      var now = Date.now();
+      var recent = recentVotes(site, now).filter(function (row) { return String(row.id) !== String(id); });
+      recent.push({ id: id, at: now, votes: { signed: typeof votes.signed === 'number' && isFinite(votes.signed) ? votes.signed : undefined,
+        likes: votes.likes, dislikes: votes.dislikes } });
+      storage.set(voteKey(site), recent.slice(-200));
+      var result = savedFeatured(site, now);
+      if (!result) { return null; }
+      storage.set(featuredKey(site), result);
+      return result;
+    }
+    function smartFeatured(done, active, force) {
       var site = activeSite();
       if (!site) { done({ code: 'site_changed' }); return; }
-      var key = 'smart-featured-v3@' + site;
-      var saved = storage.get(key, null), now = Date.now();
-      var previous = saved || storage.get('smart-featured-v2@' + site, null) || storage.get('smart-featured-v1@' + site, null);
-      // Old caches may contain the rejected weak reserve; reapply current gates before fallback.
-      var cached = previous && Array.isArray(previous.items) && previous.items.length && now - previous.at < 3 * day ?
-        rankFeatured(previous.items, previous.history, now).items : [];
-      if (saved && cached.length && now - saved.at < featuredTTL) { done(null, { items: cached, cached: true }); return; }
+      var key = featuredKey(site), now = Date.now();
+      var previous = previousFeatured(site), cached = savedFeatured(site, now);
+      if (!force && storage.get(key, null) && cached && now < cached.retryAt) { done(null, cached); return; }
       if (smartPending[site]) { done({ code: 'busy' }); return; }
       smartPending[site] = true;
       var currentYear = new Date(now).getUTCFullYear();
@@ -207,14 +259,14 @@
         finished = true;
         delete smartPending[site];
         if (!isActive()) { done({ code: 'site_changed' }); return; }
-        var ranked = rankFeatured(items, previous && previous.history, Date.now());
-        if (ranked.items.length && (!failed || ranked.items.length >= cached.length)) {
-          // A partial batch may be useful even when a later page times out, but retry sooner.
-          storage.set(key, { at: Date.now() - (failed ? featuredTTL - 5 * 60 * 1000 : 0), items: ranked.items, history: ranked.history });
-          done(null, { items: ranked.items, cached: false }); return;
-        }
-        if (cached.length) { done(null, { items: cached, cached: true }); return; }
-        done(error || { code: 'response' });
+        var now = Date.now(), latest = savedFeatured(site, now);
+        // Fresh rows always replace old rows, including negative ratings. Never resurrect rejected cached films.
+        var source = mergeFeatured(failed && latest ? latest.candidates : [], items);
+        if (failed && !items.length && !latest) { done(error || { code: 'response' }); return; }
+        var result = featuredResult(site, source, previous && previous.history, now,
+          failed && latest ? latest.at : now, now + (failed ? featuredRetry : featuredTTL), failed);
+        storage.set(key, result);
+        done(null, result);
       }
       function next() {
         if (!isActive()) { finish({ code: 'site_changed' }); return; }
@@ -224,7 +276,7 @@
         function complete() {
           pending -= 1;
           if (pending) { return; }
-          if (page >= 6 && rankFeatured(items, previous && previous.history, Date.now()).items.length >= 100) { finish(null); return; }
+          if (page >= 6 && featuredResult(site, mergeFeatured([], items), previous && previous.history, Date.now(), now, now, false).candidates.length >= featuredReserve) { finish(null); return; }
           page += 1; next();
         }
         streams.forEach(function (stream) {
@@ -386,6 +438,8 @@
       });
     }
     catalog.smartFeatured = smartFeatured;
+    catalog.cachedFeatured = function () { var site = activeSite(); return site ? savedFeatured(site, Date.now()) : null; };
+    catalog.recordFeaturedVote = recordFeaturedVote;
     return catalog;
   }
 

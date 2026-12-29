@@ -332,6 +332,40 @@ test('accelerated timeline commits on release and one-second buttons preserve pa
   await key(page, 13);
   assert.equal(await byKey('seek-step').inputValue(), '1');
   assert.equal(await byKey('forward').getAttribute('aria-label'), 'Вперёд на 1 сек');
+  assert.deepEqual(await byKey('seek-step').locator('option').evaluateAll(options => options.map(o => [o.value,o.textContent])),
+    [['0.25','0,25 сек'],['0.5','0,5 сек'],['0.75','0,75 сек'],['1','1 сек'],['5','5 сек'],['10','10 сек'],['30','30 сек'],['60','60 сек']]);
+  async function expectPausedTime(seconds) {
+    await page.waitForFunction(expected => {
+      const v = document.querySelector('video');
+      return v.paused && !v.seeking && Math.abs(v.currentTime - expected) < 0.005;
+    }, seconds);
+  }
+  await byKey('seek-step').focus();
+  await key(page, 13);
+  await key(page, 38);
+  await key(page, 38);
+  await key(page, 38);
+  await key(page, 13);
+  assert.equal(await byKey('seek-step').inputValue(), '0.25');
+  assert.equal(await byKey('forward').getAttribute('aria-label'), 'Вперёд на 0,25 сек');
+  await byKey('forward').click();
+  await expectPausedTime(6.25);
+  await byKey('rewind').click();
+  await expectPausedTime(6);
+  await byKey('seek-step').selectOption('0.5');
+  assert.equal(await byKey('rewind').getAttribute('aria-label'), 'Назад на 0,5 сек');
+  assert.equal(await page.evaluate(() => localStorage.getItem('vfm.seekStep')), '0.5');
+  await byKey('forward').click();
+  await expectPausedTime(6.5);
+  await byKey('rewind').click();
+  await expectPausedTime(6);
+  await byKey('seek-step').selectOption('0.75');
+  assert.equal(await byKey('forward').getAttribute('aria-label'), 'Вперёд на 0,75 сек');
+  await byKey('forward').click();
+  await expectPausedTime(6.75);
+  await byKey('rewind').click();
+  await expectPausedTime(6);
+  await byKey('seek-step').selectOption('1');
   await byKey('timeline').focus();
   await media.evaluate(video => {
     Object.defineProperty(video, 'duration', {value:6000, configurable:true});
@@ -659,7 +693,7 @@ test('website profile, combined rating filter, and sanitized trace through the s
   assert.match(await page.locator('.trace-details').textContent(), /HTTP 200.*POST https:\/\/filmix\.gg.*login_password=\[скрыто\]/s);
 });
 
-test('Filmix shelf restores focus and lazily grows to 50 distinct items in site order', { timeout: 28000 }, async t => {
+test('failed Balance request never displays unfiltered Filmix shelf', { timeout: 28000 }, async t => {
   const page = await browserPage(t);
   await page.route('https://**/*', route => route.abort());
   await page.route('https://filmix.gg/film/triller/701-fixture.html', route => route.fulfill({
@@ -691,48 +725,11 @@ test('Filmix shelf restores focus and lazily grows to 50 distinct items in site 
       setTimeout(() => this.onservicecallback?.(JSON.stringify(reply)), 20);
     };
   });
-  const byKey = name => page.locator(`[data-key="${name}"]`);
-  const focus = () => page.evaluate(() => document.activeElement.getAttribute('data-key'));
-  const catalogueReads = () => page.evaluate(() => window.shelfCataloguePages);
   await page.goto(index);
-  await byKey('selection-701').waitFor();
-  assert.equal(await page.locator('.featured-card').count(), 7);
-  assert.equal(await byKey('selection-701').locator('.featured-name').textContent(), 'Подборка 701');
-  await byKey('selection-701').getByText('-5', { exact: true }).waitFor();
-  assert.equal(await byKey('selection-701').locator('.featured-votes').textContent(), '▲ 4 · ▼ 9');
-  assert.equal(await byKey('selection-701').locator('.rating-badge').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(255, 41, 61)');
-  await byKey('selection-702').getByText('0', { exact: true }).waitFor();
-  assert.equal(await byKey('selection-702').locator('.rating-badge').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(24, 20, 29)');
-  await byKey('selection-707').focus();
-  await page.keyboard.press('ArrowRight');
-  assert.equal(await focus(), 'selection-708');
-  assert.equal(await page.locator('.featured-card').first().getAttribute('data-key'), 'selection-702');
-  await page.keyboard.press('Enter');
-  await page.getByRole('heading', { name: 'Подборка 708', exact: true }).waitFor();
-  await key(page, 461);
-  await byKey('selection-708').waitFor();
-  assert.equal(await focus(), 'selection-708');
-  await byKey('selection-prev').click();
-  assert.equal(await page.locator('.featured-card').first().getAttribute('data-key'), 'selection-701');
-  assert.deepEqual(await catalogueReads(), []);
-  await byKey('selection-701').focus();
-  for (let id = 702; id <= 750; id++) {
-    await page.keyboard.press('ArrowRight');
-    if (id === 718) {
-      await page.getByText('Подборка не загрузилась полностью.', { exact: false }).waitFor();
-      assert.deepEqual(await catalogueReads(), [1]);
-    }
-    if (id === 721 || id === 736) { await byKey(`selection-${id}`).waitFor(); }
-    assert.equal(await focus(), `selection-${id}`);
-  }
-  assert.deepEqual(await catalogueReads(), [1, 1, 2]);
-  assert.equal(await page.locator('.featured-card').count(), 7);
-  await page.keyboard.press('ArrowRight');
-  assert.equal(await focus(), 'selection-701');
-  assert.deepEqual(await catalogueReads(), [1, 1, 2]);
-  await byKey('cat-s0').click();
-  await byKey('item-721').waitFor();
+  await page.getByText('Не удалось обновить топ фильмов', {exact:true}).waitFor();
   assert.equal(await page.locator('.featured-card').count(), 0);
+  await page.locator('[data-key="item-200"]').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.shelfCataloguePages), []);
 });
 
 test('film and series cards reflect confirmed votes and preserve counts on refusal', { timeout: 25000 }, async t => {
@@ -1121,8 +1118,15 @@ test('live HTTPS Filmix catalog, search and guest media options in Edge', { skip
 test('Balance replaces only the homepage carousel and caches bounded Filmix requests', { timeout: 25000 }, async t => {
   const page = await browserPage(t);
   await page.route('https://**/*', route => route.abort());
+  await page.route('https://filmix.gg/film/drama/701-fixture.html', route => route.fulfill({
+    headers:{'access-control-allow-origin':'*'},
+    body:'<span id="ratig-layer-701" itemprop="aggregateRating"><span class="rateinf ratePos">79</span><span class="rateinf rateNeg">121</span></span>'
+  }));
   await page.addInitScript(() => {
     window.poolReads = [];
+    window.poolOffset = 0;
+    const realNow = Date.now.bind(Date);
+    Date.now = () => realNow() + window.poolOffset;
     window.PalmServiceBridge = function () {};
     const year = new Date().getUTCFullYear();
     const article = (id, name, age, rating, likes, dislikes, section = 'film') => {
@@ -1145,7 +1149,7 @@ test('Balance replaces only the homepage carousel and caches bounded Filmix requ
       if(method==='catalog') {
         if(data.featuredPool) {
           window.poolReads.push([data.page,data.sort||'',data.site]);
-          out.featuredPool=true; out.cards=rc.join(''); out.next=true;
+          out.featuredPool=true; out.cards=(window.poolOffset ? [article(709,'Новый фильм',1,300,400,30), ...rc.filter((_,i)=>i!==0)] : rc).join(''); out.next=true;
         } else {
           out.cards=article(800,'Первый оригинальный',1,0,1,1)+article(801,'Второй оригинальный',1,0,1,1,'seria');
           out.featured=original;out.next=false;
@@ -1169,15 +1173,24 @@ test('Balance replaces only the homepage carousel and caches bounded Filmix requ
   await page.locator('[data-key="selection-701"]').focus();
   await page.keyboard.press('Enter');
   await page.getByRole('heading',{name:'Клэйфейс',exact:true}).waitFor();
+  await page.getByText('79', {exact:false}).first().waitFor();
   await key(page,461);
-  assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('data-key')),'selection-701');
-  assert.equal(await page.locator('.featured-card').count(),7);
+  assert.equal(await page.locator('[data-key="selection-701"]').count(),0);
+  assert.equal(await page.locator('.featured-card').count(),6);
+  assert.match(await page.evaluate(()=>document.activeElement.getAttribute('data-key')), /^selection-\d+$/);
   await page.locator('[data-key="cat-s0"]').click();
   await page.locator('[data-key="item-800"]').waitFor();
   assert.equal(await page.locator('.featured-card').count(),0);
   await page.locator('[data-key="cat-all"]').click();
   await page.getByRole('heading',{name:'Топ фильмов VFM',exact:true}).waitFor();
   assert.deepEqual(await page.evaluate(()=>window.poolReads),reads);
+  // After a long viewing/navigation session, returning to the home view refreshes the pool.
+  await page.locator('[data-key="nav-history"]').click();
+  await page.evaluate(()=>{ window.poolOffset=31*60000; });
+  await key(page,461);
+  await page.getByText('Новый фильм',{exact:true}).waitFor();
+  assert.equal(await page.locator('[data-key="selection-701"]').count(),0);
+  assert((await page.evaluate(()=>window.poolReads)).length > reads.length);
 });
 
 

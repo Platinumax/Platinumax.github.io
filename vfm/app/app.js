@@ -19,11 +19,18 @@
   var activePlayer = null;
   var catalogWindow = 72;
   var featuredLimit = 100;
+  var featuredRequestedSites = Object.create(null);
+  var featuredCheckInterval = 30000;
+  var featuredRetry = 5 * 60 * 1000;
   var restoreError = null;
   var catalogFacets = null;
   var facetListeners = null;
   var choicePopup = null;
-  var seekSteps = [1, 5, 10, 30, 60];
+  var seekSteps = [0.25, 0.5, 0.75, 1, 5, 10, 30, 60];
+  // Experimental fractional second steps; the decoder may seek less precisely.
+  function seekStepLabel(step) {
+    return String(step).replace('.', ',') + ' сек';
+  }
   var seekStep = storage.get('seekStep', 10);
   var preferredQualityCap = core.qualityCap(storage.get('preferredQuality', 1080));
   var theme = storage.get('theme', 'dark') === 'light' ? 'light' : 'dark';
@@ -33,6 +40,7 @@
   var timerNow = window.performance && typeof window.performance.now === 'function' ?
     function () { return window.performance.now(); } : Date.now;
   var legacyPauseFrame = /Chrome\/38\./.test(window.navigator.userAgent) && /Web[O0]S|WebAppManager/i.test(window.navigator.userAgent);
+  if (seekStep === 0.04 || seekStep === 0.08) { seekStep = 1; storage.set('seekStep', seekStep); }
   if (seekSteps.indexOf(seekStep) === -1) { seekStep = 10; }
 
   var examples = [
@@ -317,7 +325,7 @@
     view.firstPage = 1;
     view.result = null;
     view.featuredShelf = null;
-    view.smartFeatured = null; view.smartFeaturedTried = false; view.smartFeaturedLoading = false;
+    view.smartFeatured = null; view.smartFeaturedNextAt = 0; view.smartFeaturedLoading = false;
     view.smartFeaturedToken = (view.smartFeaturedToken || 0) + 1;
     view.filterCursor = null;
     view.resetFocus = key;
@@ -349,44 +357,93 @@
       !current.qualityMin && !current.translation && !current.translationId && typeof current.scoreAbove !== 'number';
   }
 
+  function installSmartFeatured(current, result, key) {
+    var old = current.featuredShelf;
+    var items = result.items.slice(0, featuredLimit);
+    var offset = 0, slot = 0;
+    if (old && old.items.length && items.length) {
+      var selected = /^selection-(\d+)$/.exec(key || '');
+      var anchor = selected ? selected[1] : String(old.items[old.offset].id);
+      var oldIndex = old.items.map(function (item) { return String(item.id); }).indexOf(anchor);
+      var newIndex = items.map(function (item) { return String(item.id); }).indexOf(anchor);
+      if (oldIndex >= 0) { slot = (oldIndex - old.offset + old.items.length) % old.items.length; }
+      if (newIndex >= 0) { offset = (newIndex - slot + items.length) % items.length; }
+      else {
+        offset = Math.min(old.offset, items.length - 1);
+        if (selected) { key = 'selection-' + items[(offset + Math.min(slot, items.length - 1)) % items.length].id; }
+      }
+    }
+    if (!items.length && /^selection-/.test(key || '')) { key = 'cat-all'; }
+    current.smartFeatured = result;
+    current.featuredShelf = items.length ? { items: items, offset: offset, nextPage: 1, smart: true, more: false } : null;
+    return key;
+  }
+
+  function recordSmartVote(id, votes, site) {
+    if (!api.catalog.recordFeaturedVote || !site || api.site() !== site) { return; }
+    var result = api.catalog.recordFeaturedVote(id, votes, site);
+    if (!result) { return; }
+    stack.forEach(function (entry) {
+      var current = entry.view;
+      if (homeCatalogue(current) && current.smartFeatured) { entry.key = installSmartFeatured(current, result, entry.key); }
+    });
+    if (homeCatalogue(view) && view.smartFeatured) {
+      var key = installSmartFeatured(view, result, focusKey());
+      if (!view.filtersOpen && !choicePopup) { render(key); }
+    }
+  }
+
   function prepareSmartFeatured(current) {
-    if (!current.result || current.smartFeaturedTried || !api.catalog.smartFeatured || !api.site || !api.site()) { return; }
-    current.smartFeaturedTried = true;
+    if (!current.result || current.smartFeaturedLoading || !api.catalog.smartFeatured || !api.site || !api.site() ||
+        !homeCatalogue(current) || current.filtersOpen || choicePopup || document.hidden || activePlayer || Date.now() < (current.smartFeaturedNextAt || 0)) { return; }
+    var site = api.site(), force = !featuredRequestedSites[site];
     current.smartFeaturedLoading = true;
     var token = current.smartFeaturedToken || 0;
-    function active() { return view === current && homeCatalogue(current) && (current.smartFeaturedToken || 0) === token && !document.hidden; }
+    function active() { return view === current && homeCatalogue(current) && (current.smartFeaturedToken || 0) === token &&
+      !document.hidden && !activePlayer && !current.filtersOpen && !choicePopup && api.site() === site; }
     window.setTimeout(function () {
-      if (!active()) { if ((current.smartFeaturedToken || 0) === token) { current.smartFeaturedLoading = false; current.smartFeaturedTried = false; } return; }
+      if (!active()) { if ((current.smartFeaturedToken || 0) === token) { current.smartFeaturedLoading = false; } return; }
       api.catalog.smartFeatured(function (error, result) {
         if ((current.smartFeaturedToken || 0) !== token) { return; }
         current.smartFeaturedLoading = false;
-        if (!active()) { current.smartFeaturedTried = false; return; }
-        var key = focusKey();
-        // Never shift posters under the remote while the user is browsing the fallback shelf.
-        if (!error && result && result.items.length && !/^selection-/.test(key || '') && !current.filtersOpen &&
-            !(current.featuredShelf && current.featuredShelf.loading)) {
-          current.smartFeatured = result;
-          current.featuredShelf = null;
-          render(key);
+        if (!active()) { current.smartFeaturedNextAt = 0; return; }
+        if (!error && result) { featuredRequestedSites[site] = true; }
+        current.smartFeaturedNextAt = error || !result ? Date.now() + (error && error.code === 'busy' ? featuredCheckInterval : featuredRetry) : result.retryAt || Date.now() + featuredRetry;
+        current.smartFeaturedError = !!error;
+        if (!error && result) {
+          var key = installSmartFeatured(current, result, focusKey());
+          if (!current.filtersOpen && !choicePopup) { render(key); }
         } else {
           var indicator = screen.querySelector('.featured-status');
-          if (indicator) { indicator.textContent = ''; }
+          if (indicator) { indicator.textContent = 'Не удалось обновить топ фильмов'; }
         }
-      }, active);
+      }, active, force);
     }, 0);
   }
+
+  // Only the visible home catalogue may initiate network refreshes; returning from playback
+  // calls showCatalog again and immediately checks the deadline.
+  window.setInterval(function () {
+    if (homeCatalogue(view)) { prepareSmartFeatured(view); }
+  }, featuredCheckInterval);
 
   function showCatalog() {
     var current = view;
     var isSearch = current.name === 'search';
     if (isSearch) { title('Поиск'); }
     else if (homeCatalogue(current) && current.result) {
+      if (!current.smartFeatured && api.catalog.cachedFeatured) {
+        var cached = api.catalog.cachedFeatured();
+        if (cached) { installSmartFeatured(current, cached, focusKey()); }
+      }
       prepareSmartFeatured(current);
       if (current.smartFeatured && current.smartFeatured.items.length) {
         showFeatured(current, current.smartFeatured.items, true);
-      } else if (current.result.featured && current.result.featured.length) {
-        showFeatured(current, current.result.featured, false);
-      } else { catalogHeading(current.result.items[0]); }
+      } else {
+        title('Рекомендации VFM');
+        el('p', 'featured-status', current.smartFeaturedLoading ? 'Обновляем топ фильмов…' :
+          current.smartFeaturedError ? 'Не удалось обновить топ фильмов' : 'Нет фильмов, соответствующих критериям', screen);
+      }
     } else { catalogHeading(current.result && current.result.items[0]); }
     if (isSearch) {
       var form = el('form', 'search', null, screen);
@@ -606,7 +663,7 @@
       if (view !== current) { return; }
       var indicator = screen.querySelector('.featured-status');
       if (!indicator) { return; }
-      indicator.textContent = current.smartFeaturedLoading && !shelf.smart ? 'Обновляем топ фильмов…' : shelf.loading ? 'Загружаем ещё фильмы…' :
+      indicator.textContent = current.smartFeaturedLoading ? 'Обновляем топ фильмов…' : shelf.loading ? 'Загружаем ещё фильмы…' :
         shelf.failed ? 'Подборка не загрузилась полностью. Нажмите вправо ещё раз.' : shelf.smart ? ' · ' + items.length + ' фильмов' : '';
     }
     function loadMore() {
@@ -685,7 +742,7 @@
     tile.voteId = item.id;
     tile.voteUrl = smart && item.votes ? '' : item.page;
     if (item.votes) { paintFeaturedVotes(tile, item.votes); }
-    paintVotes(tile);
+    if (!smart) { paintVotes(tile); }
   }
 
   function readFacets(done) {
@@ -1094,6 +1151,7 @@
   }
 
   function showRating(current, container) {
+    var voteSite = api.site && api.site();
     var item = current.item;
     var counts = current.votes;
     var hasWebsite = api.rate && item.page && !item.example;
@@ -1152,6 +1210,7 @@
       current.voteDirection = result.direction;
       item.votes = current.votes = result.votes;
       loadMetadata.remember(item.id, result.votes);
+      recordSmartVote(item.id, result.votes, voteSite);
     }
   }
 
@@ -1225,13 +1284,17 @@
     updateDetailText(current);
     if (item.page && !current.synopsisStarted) {
       current.synopsisStarted = true;
-      loadMetadata(item.page, function (page) {
+      var detailSite = api.site && api.site();
+      loadMetadata(item.page, function (page, confirmedVotes) {
         if (!page) { return; }
         current.description = page.description;
         if (page.genres && page.genres.length) { item.genres = page.genres; }
         if (page.premiere) { item.premiere = page.premiere; }
         if (page.facts && page.facts.length) { item.facts = page.facts; }
-        if (current.voteDirection === undefined && !current.voteWaiting) { current.votes = page.votes || current.votes; }
+        if (current.voteDirection === undefined && !current.voteWaiting) {
+          current.votes = page.votes || current.votes;
+          if (page.votes && confirmedVotes) { recordSmartVote(item.id, page.votes, detailSite); }
+        }
         if (view === current) {
           updateDetailText(current);
           window.setTimeout(function () { refreshRating(current); }, 0);
@@ -1688,7 +1751,7 @@
         page.request = (page.request || 0) + 1;
         page.result = null; page.loading = false; page.error = null; page.page = 1;
         page.genres = []; page.featuredShelf = null; page.filterCursor = null;
-        page.smartFeatured = null; page.smartFeaturedTried = false; page.smartFeaturedLoading = false;
+        page.smartFeatured = null; page.smartFeaturedNextAt = 0; page.smartFeaturedLoading = false;
         page.smartFeaturedToken = (page.smartFeaturedToken || 0) + 1;
       });
     }
@@ -1861,7 +1924,7 @@
     activePlayer = player;
     updateToggle();
     var stepField = selectField(skips, 'seek-step', 'Шаг перемотки', seekSteps.map(function (step) {
-      return [String(step), step + ' сек'];
+      return [String(step), seekStepLabel(step)];
     }), String(seekStep), true);
     var rewind = button(skips, 'rewind', '', function () { seek(-seekStep); }, 'player-small');
     el('span', 'skip-icon skip-left', null, rewind).setAttribute('aria-hidden', 'true');
@@ -1982,10 +2045,11 @@
     }
 
     function updateSeekLabels() {
-      rewindLabel.textContent = '−' + seekStep;
-      forwardLabel.textContent = '+' + seekStep;
-      rewind.setAttribute('aria-label', 'Назад на ' + seekStep + ' сек');
-      forward.setAttribute('aria-label', 'Вперёд на ' + seekStep + ' сек');
+      var shortStep = String(seekStep).replace('.', ',');
+      rewindLabel.textContent = '−' + shortStep;
+      forwardLabel.textContent = '+' + shortStep;
+      rewind.setAttribute('aria-label', 'Назад на ' + seekStepLabel(seekStep));
+      forward.setAttribute('aria-label', 'Вперёд на ' + seekStepLabel(seekStep));
       timeline.setAttribute('aria-label', 'Позиция просмотра. Удерживайте стрелку для ускорения и отпустите для перемотки.');
     }
 
@@ -2460,7 +2524,7 @@
       if (voteScan !== null) { window.clearTimeout(voteScan); voteScan = null; }
       loadMetadata.visible([]);
       if (activePlayer) { activePlayer.cancelSeek(); activePlayer.pause(); }
-    } else { scheduleVotes(); }
+    } else { scheduleVotes(); if (homeCatalogue(view)) { prepareSmartFeatured(view); } }
   });
   window.addEventListener('popstate', function () {
     try { window.history.pushState({ vfm: true }, ''); } catch (error) { /* The remote Back key still works. */ }

@@ -418,7 +418,7 @@
         if (keys.length > 144) { delete cache[keys.shift()]; }
         active -= 1;
         delete pending[id];
-        job.listeners.forEach(function (done) { done(page); });
+        job.listeners.forEach(function (done) { done(page, !!(valid && counts)); });
         run();
       });
     }
