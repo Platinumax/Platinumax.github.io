@@ -112,3 +112,12 @@ test('UI retries at deadline and never initiates an update in playback or when h
   ctx.activePlayer=null;ctx.document.hidden=true;ctx.prepareSmartFeatured(view);assert.equal(reads,1);
   ctx.document.hidden=false;ctx.prepareSmartFeatured(view);assert.equal(reads,2);assert.equal(activeResult,false);
 });
+
+test('a count-only detail response does not synthesize the independent Filmix signed score', () => {
+  const h=harness();
+  h.response([card(1,359,450,20)]);
+  h.get(true);
+  const result=h.api.recordFeaturedVote(1,{likes:480,dislikes:22},'filmix.gg');
+  assert.equal(result.items[0].votes.signed,359);
+  assert.equal(result.items[0].votes.likes,480);
+});
