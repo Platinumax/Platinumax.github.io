@@ -155,3 +155,42 @@ test('temporary 403 during restore cannot erase valid saved cookies', async () =
   failed = false;
   assert.equal((await status()).active, true);
 });
+
+test('Current Filmix links work via the authenticated website session for films and series', async () => {
+  const saved = cookieJar();
+  updateCookies(saved, authCookies);
+  const movie = '/film/triller/101-example.html';
+  const series = '/seria/drama/102-sample.html';
+  const routes = [];
+  const source = { quality: '720', url: 'https://media.example/test.mp4?secret=fixture' };
+  const session = createSession((jar, route, fields, done, referer) => {
+    assert(authenticated(jar));
+    routes.push(route.split('?')[0]);
+    if (route === '/film/' || route === movie || route === series) { done(null,200,accountPage); return; }
+    assert.match(route,/^\/api\/movies\/player-data\?t=/);
+    assert(fields.showfull === 'true');
+    if (fields.post_id === '101') {
+      assert.equal(referer,movie);
+      done(null,200,JSON.stringify({type:'success',message:{links:[{name:'Voice',files:[source]}]}})); return;
+    }
+    assert.equal(fields.post_id,'102');
+    assert.equal(referer,series);
+    done(null,200,JSON.stringify({type:'success',message:{hash:{pl:'yes'},links:[{name:'Voice',files:{'\u0421\u0435\u0437\u043e\u043d 1':{'\u0421\u0435\u0440\u0438\u044f 2':[source]}}}]}}));
+  },{read:()=>saved,write:()=>true,remove:()=>assert.fail('session must remain')});
+  const videos = (id,page) => new Promise(resolve=>session.videos({id,page:'https://filmix.gg'+page},resolve));
+  const a=await videos(101,movie), b=await videos(102,series);
+  assert.equal(a.ok,true);assert.equal(b.ok,true);
+  assert.deepEqual(a.tracks.map(t=>[t.season,t.episode,t.voice,t.sources[0].quality]),[[0,0,'Voice',720]]);
+  assert.deepEqual(b.tracks.map(t=>[t.season,t.episode,t.voice,t.sources[0].quality]),[[1,2,'Voice',720]]);
+  assert.deepEqual(routes,['/film/',movie,'/api/movies/player-data',series,'/api/movies/player-data']);
+});
+
+test('New Filmix links diagnostics report only count and never video addresses or hashes', () => {
+  const trace=traceApi.create('filmix.gg');
+  trace.add('POST','/api/movies/player-data?t=1780000000000',Date.now(),{post_id:'123',showfull:'true'},null,200,
+    JSON.stringify({type:'success',message:{links:[{name:'Voice',files:[{quality:'720',url:'https://private.example/movie.mp4?auth=secret'}]}],hash:{links:{'opaque':'secret-token'}}}}));
+  const out=trace.list()[0].response;
+  assert.match(out,/"links"/);
+  assert.match(out,/: 1/);
+  assert.doesNotMatch(out,/private\.example|movie\.mp4|secret|opaque|hash|Voice/);
+});

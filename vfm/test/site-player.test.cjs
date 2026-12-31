@@ -53,3 +53,50 @@ test('Only Filmix.gg episode manifests are fetched and they enforce episode and 
   assert.equal(tracks[0].episode, 2);
   assert.deepEqual(tracks[0].sources.map(source => source.quality), [720, 480]);
 });
+
+test('New Filmix links format preserves real quality, variants and entitlement', () => {
+  const base = 'https://media.example/';
+  const r = { type: 'success', message: { links: [{ name: '<b>Voice</b>', files: [
+    { quality: '2160', url: base + '4k.mp4?token=fixture' },
+    { quality: '1080p Ultra+', url: base + 'ultra.mp4' },
+    { quality: '1080', url: base + '1080.mp4' },
+    { quality: 1080, url: base + 'duplicate.mp4' },
+    { quality: '720', url: '//media.example/720.m3u8' },
+    { quality: '480', url: base + '480.mp4' },
+    { quality: '360', url: 'http://media.example/360.mp4' },
+    { quality: '360', url: 'https://user:pass@media.example/360.mp4' },
+    { quality: '480foo', url: base + 'invalid.mp4' }
+  ] }], hash: { ok: true } } };
+  assert.deepEqual(player.movieTracks(r, 720).tracks[0].sources.map(s => s.quality), [720, 480]);
+  assert.deepEqual(player.movieTracks(r, 1080).tracks[0].sources.map(s => s.quality), [1080, 720, 480]);
+  const t = player.movieTracks(r, 2160).tracks[0];
+  assert.equal(t.voice, 'Voice');
+  assert.deepEqual(t.sources.map(s => [s.quality, s.variant || '']), [[2160,''],[1080,'1080-ultra'],[1080,''],[720,''],[480,'']]);
+  assert.equal(t.sources[3].url, base + '720.m3u8');
+  r.message.hash.lv = true;
+  assert.deepEqual(player.movieTracks(r, 2160), { code: 'locked' });
+});
+
+test('New Filmix links serial season/episode objects preserve episode selection', () => {
+  const f = q => [{ quality: q, url: 'https://media.example/episode.mp4' }];
+  const r = { type: 'success', message: { hash: { pl: 'yes' }, links: [
+    { name: 'Voice', files: {
+        '\u0421\u0435\u0437\u043e\u043d 2': {'\u0421\u0435\u0440\u0438\u044f 3': f('1080')},
+        '\u0421\u0435\u0437\u043e\u043d 1': {'\u0421\u0435\u0440\u0438\u044f 2': f('720'),'\u0421\u0435\u0440\u0438\u044f 1': f('480'),'\u0421\u0435\u0440\u0438\u044f 0': f('720')},
+        'unrecognized': {'\u0421\u0435\u0440\u0438\u044f 1': f('480')}
+    } },
+    { name: 'Second', files: {'\u0421\u0435\u0437\u043e\u043d 1': {'\u0421\u0435\u0440\u0438\u044f 2': f('480')}} },
+    { name: 'Bad movie', files: f('720') }
+  ] } };
+  const t = player.movieTracks(r, 720).tracks;
+  assert.deepEqual(t.map(s => [s.season,s.episode,s.voice,s.sources[0].quality]), [[1,1,'Voice',480],[1,2,'Voice',720],[1,2,'Second',480]]);
+  assert.equal(player.movieTracks(r, 2160).tracks.slice(-1)[0].season, 2);
+  assert.deepEqual(player.seriesManifests(r), []);
+});
+
+test('Both malformed and empty new Filmix responses are rejected safely', () => {
+  assert.deepEqual(player.movieTracks({type:'success',message:{links:{}}},2160), {code:'response'});
+  assert.deepEqual(player.movieTracks({type:'success',message:{links:[{name:'Voice',files:[{quality:'9999',url:'https://media.example/invalid.mp4'}]}]}},2160), {code:'playlist'});
+  assert.deepEqual(player.movieTracks({type:'success',message:{links:[],translations:{lv:true}}},2160), {code:'locked'});
+  assert.deepEqual(player.movieTracks({type:'error',message:{links:[]}},2160), {code:'response'});
+});

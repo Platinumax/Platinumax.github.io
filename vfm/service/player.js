@@ -75,9 +75,68 @@ function mediaOptions(value, cap) {
   return accepted.sort(function (a, b) { return b.quality - a.quality || Number(!!b.variant) - Number(!!a.variant); });
 }
 
+// Filmix's current API returns message.links: [{name,files}].
+// For films files is an array; for serials it is a season/episode map.
+// Keep legacy translations/playlist behavior and the same quality entitlement.
+function directMediaOptions(files, cap) {
+  if (!Array.isArray(files)) { return []; }
+  var accepted = [];
+  files.slice(0, 64).forEach(function (file) {
+    if (!file || (typeof file.quality !== 'string' && typeof file.quality !== 'number') ||
+        typeof file.url !== 'string' || file.url.length > 4096) { return; }
+    var label = String(file.quality).trim().toLowerCase();
+    var variant = /^(?:1080p?)\s+ultra\+$/.test(label) ? '1080-ultra' : '';
+    var quality = variant ? 1080 : label === '4k uhd' || label === '4k' ? 2160 :
+      label === '2k' ? 1440 : /^(?:360|480|720|1080|1440|2160)p?$/.test(label) ? parseInt(label, 10) : 0;
+    var address = file.url.trim();
+    if (address.indexOf('//') === 0) { address = 'https:' + address; }
+    if (!quality || quality > cap || (variant && cap !== 2160) ||
+        !/^https:\/\/[a-z0-9.-]+\/[^\s\\]+?\.(?:mp4|m3u8)(?:[?#][^\s\\]*)?$/i.test(address) ||
+        accepted.some(function (source) { return source.quality === quality && (source.variant || '') === variant; })) { return; }
+    var source = { quality: quality, url: address };
+    if (variant) { source.variant = variant; }
+    accepted.push(source);
+  });
+  return accepted.sort(function (a, b) { return b.quality - a.quality || Number(!!b.variant) - Number(!!a.variant); });
+}
+
+function directTracks(message, cap) {
+  var tracks = [];
+  var series = message.hash && message.hash.pl === 'yes';
+  if (message.lv === true || (message.hash && (message.hash.lv === true || message.hash.lv === 'yes'))) { return { code: 'locked' }; }
+  message.links.slice(0, 32).forEach(function (link) {
+    if (!link || typeof link.name !== 'string') { return; }
+    var voice = link.name.replace(/<[^>]*>/g, ' ').trim().slice(0, 80);
+    if (!voice) { return; }
+    function add(season, episode, files) {
+      if (tracks.length >= 3000) { return; }
+      var sources = directMediaOptions(files, cap);
+      if (sources.length) { tracks.push({ season: season, episode: episode, voice: voice, sources: sources }); }
+    }
+    if (Array.isArray(link.files)) {
+      if (!series) { add(0, 0, link.files); }
+      return;
+    }
+    if (!link.files || typeof link.files !== 'object') { return; }
+    Object.keys(link.files).slice(0, 32).forEach(function (seasonKey) {
+      var season = /^\s*\u0421\u0435\u0437\u043e\u043d\s+(\d{1,3})\s*$/i.exec(seasonKey);
+      var episodes = link.files[seasonKey];
+      if (!season || !episodes || typeof episodes !== 'object' || Array.isArray(episodes)) { return; }
+      Object.keys(episodes).slice(0, 200).forEach(function (episodeKey) {
+        var episode = /^\s*\u0421\u0435\u0440\u0438\u044f\s+(\d{1,4})\s*$/i.exec(episodeKey);
+        if (episode && Number(episode[1]) > 0) { add(Number(season[1]), Number(episode[1]), episodes[episodeKey]); }
+      });
+    });
+  });
+  tracks.sort(function (a, b) { return a.season - b.season || a.episode - b.episode; });
+  return tracks.length ? { tracks: tracks } : { code: 'playlist' };
+}
+
 function movieTracks(player, cap) {
   if (!player || player.type !== 'success' || !player.message) { return { code: 'response' }; }
   var translations = player.message.translations;
+  if (translations && translations.lv) { return { code: 'locked' }; }
+  if (Array.isArray(player.message.links)) { return directTracks(player.message, cap); }
   if (!translations) { return { code: 'response' }; }
   if (translations.lv) { return { code: 'locked' }; }
   if (translations.pl === 'yes') { return { code: 'playlist' }; }

@@ -58,6 +58,7 @@
       if (Array.isArray(data.items)) { visible.items = '[карточек: ' + data.items.length + ']'; }
       if (Array.isArray(data)) { return '[элементов: ' + data.length + ', содержимое скрыто]'; }
       if (data.message && data.message.translations) { visible.message = { translations: '[ссылки и данные плеера скрыты]' }; }
+      if (data.message && Array.isArray(data.message.links)) { visible.message = { links: '[вариантов озвучки: ' + data.message.links.length + ']'}; }
       return JSON.stringify(visible, null, 2) + '\n[остальные поля скрыты]';
     }
     if (status === 429 && /\bToo Many Requests\b/i.test(raw)) { return 'Too Many Requests'; }
