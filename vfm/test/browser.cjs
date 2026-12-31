@@ -996,6 +996,7 @@ test('a movie opened during Filmix session restore waits for the web source thro
   await page.goto(index);
   await byKey('item-6423').click();
   await byKey('watch').waitFor();
+  await byKey('detail-quality').waitFor();
   assert.equal(await byKey('detail-quality').locator('option:checked').textContent(), '1080p');
   assert.equal(mobileCalls, 0);
   const requests = await page.evaluate(() => window.webRequests);
@@ -1147,6 +1148,7 @@ test('Balance replaces only the homepage carousel and caches bounded Filmix requ
   await page.getByRole('heading',{name:'Топ фильмов VFM',exact:true}).waitFor();
   assert.deepEqual(await page.locator('.tile').evaluateAll(x=>x.map(e=>e.getAttribute('data-key'))), ['item-800','item-801']);
   assert.equal(await page.locator('.featured-card').count(),7);
+  assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('data-key')),await page.locator('.featured-card').first().getAttribute('data-key'));
   const all = await page.locator('.featured-name').allTextContents();
   for (const title of ['Клэйфейс','Рокки','Клифф Бут','Голодные игры','Дюна','Джуманджи','Ранее отобранный']) assert(all.includes(title));
   assert(!all.includes('Мстители'));
@@ -1220,6 +1222,7 @@ test('detail genre and world premiere from full card; voting after playback pres
   await k('nav-account').getByText('test-account').waitFor();
   await k('item-501').click();
   await k('watch').waitFor();
+  await k('detail-quality').waitFor();
   const firstWatch = await k('watch').boundingBox();
   const playRow = await page.locator('.detail-playback').boundingBox();
   assert.equal(await k('watch').innerText(),'Смотреть');
@@ -1300,6 +1303,7 @@ test('detail genre and world premiere from full card; voting after playback pres
   await key(page,461);
   await k('item-501').click();
   await k('watch').waitFor();
+  await k('detail-quality').waitFor();
   assert.equal(await k('watch').innerText(),'Смотреть снова');
   assert.equal(await k('resume').count(),0);
   assert.equal((await k('watch').boundingBox()).width,firstWatch.width);
@@ -1422,7 +1426,7 @@ test('daylight theme persists and stays independent of quality, dark hero and pl
   await k('nav-catalog').click(); await k('item-801').waitFor();
   assert.equal(await bg('[data-key="item-801"]'),'rgb(255, 255, 255)');
   assert.equal(await color('[data-key="item-801"]'),'rgb(37, 39, 43)');
-  await k('item-801').click(); await k('watch').waitFor();
+  await k('item-801').click(); await k('watch').waitFor(); await k('detail-quality').waitFor();
   assert.equal(await bg('.detail-hero'),'rgb(23, 24, 28)');
   assert.equal(await color('.detail-content h1'),'rgb(244, 244, 246)');
   assert.equal(await bg('[data-key="watch"]'),'rgb(242, 103, 57)');
@@ -1450,4 +1454,110 @@ test('daylight theme persists and stays independent of quality, dark hero and pl
   await page.evaluate(()=>localStorage.setItem('vfm.theme',JSON.stringify('unsupported')));
   await page.reload();
   assert.equal(await theme(),'dark');
+});
+
+test('primary watch action appears and receives focus before delayed sources; pressing once starts only after readiness', {timeout:25000}, async t => {
+  const page=await browserPage(t);
+  await page.route('https://**/*', r=>r.abort());
+  const clip=readFileSync(path.join(generated,'assets','test-360.mp4'));
+  await page.route('https://media.example/early.mp4', r=>r.fulfill({status:200,headers:{'access-control-allow-origin':'*','content-type':'video/mp4'},body:clip}));
+  await page.addInitScript(()=>{
+    window.pendingVideos=[];
+    window.PalmServiceBridge=class {
+      call(uri,raw) {
+        const method=uri.split('/').pop();
+        const reply={returnValue:true,ok:true,active:true,remembered:true,site:'filmix.gg'};
+        if(method==='catalog') reply.cards='<article class="shortstory" data-id="901"><h2 class="name"><a href="/film/drama/901-fixture.html">Тест задержки</a></h2><p itemprop="description">Описание тестовой карточки</p></article>';
+        if(method==='profile') reply.profile={name:'fixture-account',plan:'pro_plus'};
+        if(method==='videos'){
+          window.pendingVideos.push(mode=>{
+            const response=mode==='error'?{...reply,ok:false,code:'response'}:{...reply,tracks:[{season:0,episode:0,voice:'Дубляж',sources:[{quality:480,url:'https://media.example/early.mp4'}]}]};
+            this.onservicecallback?.(JSON.stringify(response));
+          });
+          return;
+        }
+        setTimeout(()=>this.onservicecallback?.(JSON.stringify(reply)),10);
+      }
+    };
+  });
+  const k=name=>page.locator('[data-key="'+name+'"]');
+  const focus=()=>page.evaluate(()=>document.activeElement.getAttribute('data-key'));
+  const release=mode=>page.evaluate(mode=>window.pendingVideos.shift()(mode),mode);
+  await page.goto(index);
+  await k('item-901').click();
+  await k('watch').waitFor();
+  assert.equal(await k('watch').innerText(),'Смотреть');
+  assert.equal(await k('watch').getAttribute('aria-busy'),'true');
+  assert.equal(await focus(),'watch');
+  assert.equal(await k('detail-quality').count(),0);
+  const initial=await k('watch').boundingBox();
+  await page.waitForFunction(()=>window.pendingVideos.length===1);
+  // Moving to details while the source request is pending must not steal focus.
+  await k('detail-more').waitFor();
+  await k('detail-more').focus();
+  assert.equal(await focus(),'detail-more');
+  await release('success');
+  await k('detail-quality').waitFor();
+  assert.equal(await focus(),'detail-more');
+  const ready=await k('watch').boundingBox();
+  assert.equal(ready.width,initial.width);
+  assert(Math.abs(ready.x-initial.x)<1);
+  await key(page,461);
+  await k('item-901').click();
+  await page.waitForFunction(()=>window.pendingVideos.length===1);
+  await k('watch').click();
+  assert.equal(await page.locator('.stage video').count(),0);
+  assert(await page.getByText('Подготавливаем воспроизведение…',{exact:true}).isVisible());
+  await release('success');
+  await page.locator('.stage video').waitFor();
+  assert.match(await page.locator('.stage video').getAttribute('src'),/early\.mp4$/);
+  // On error the stable action remains visible, but the meaningful retry gets focus.
+  await key(page,461); await key(page,461);
+  await k('item-901').click(); await page.waitForFunction(()=>window.pendingVideos.length===1);
+  await release('error');
+  await k('retry-media').waitFor();
+  assert.equal(await focus(),'retry-media');
+  assert(await k('watch').isVisible());
+  assert(await k('watch').isDisabled());
+  await k('retry-media').click();await page.waitForFunction(()=>window.pendingVideos.length===1);
+  assert.equal(await focus(),'watch');
+  // Leaving while a click is pending must never open playback in the background.
+  await k('watch').click();await key(page,461);await release('success');
+  await page.waitForTimeout(120);
+  assert.equal(await page.locator('.stage video').count(),0);
+  assert(await k('item-901').isVisible());
+});
+
+test('a late home carousel does not steal focus after the user navigates', {timeout:25000}, async t => {
+  const page=await browserPage(t);
+  await page.route('https://**/*', r=>r.abort());
+  await page.addInitScript(()=>{
+    window.releaseFeatured=false;
+    const year=new Date().getUTCFullYear();
+    const stamp=new Date(Date.now()-86400000).toISOString();
+    const article=(id,title)=>'<article class="shortstory" data-id="'+id+'"><h2 class="name"><a href="/film/drama/'+id+'-fixture.html">'+title+'</a></h2><div class="item year">'+year+'</div><time class="date" datetime="'+stamp+'"></time><div class="quality">WEB-DLRip 2160</div><span class="like"><span class="count">1000</span></span><span class="ratePos">1300</span><span class="rateNeg">50</span></article>';
+    window.PalmServiceBridge=class {
+      call(uri,raw) {
+        const method=uri.split('/').pop(),data=JSON.parse(raw);
+        const reply={returnValue:true,ok:true,site:'filmix.gg',siteVersion:1,active:false,remembered:false};
+        if(method==='catalog'){
+          reply.cards=data.featuredPool?article(905,'Карусель'):article(906,'Обычный каталог');
+          reply.featuredPool=!!data.featuredPool;reply.next=false;reply.navigation='';
+        }
+        const finish=()=>this.onservicecallback?.(JSON.stringify(reply));
+        if(method==='catalog'&&data.featuredPool&&!window.releaseFeatured){
+          const timer=setInterval(()=>{if(window.releaseFeatured){clearInterval(timer);finish();}},20);
+        } else setTimeout(finish,10);
+      }
+    };
+  });
+  await page.goto(index);
+  await page.locator('[data-key="item-906"]').waitFor();
+  assert.equal(await page.locator('.featured-card').count(),0);
+  await page.keyboard.press('ArrowRight');
+  const before=await page.evaluate(()=>document.activeElement.getAttribute('data-key'));
+  assert.notEqual(before,'cat-all');
+  await page.evaluate(()=>window.releaseFeatured=true);
+  await page.locator('.featured-card').first().waitFor();
+  assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('data-key')),before);
 });

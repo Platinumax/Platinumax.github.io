@@ -14,7 +14,7 @@
     else { refreshAccountChrome(); }
   }, websiteChanged);
   var loadMetadata = filmix.createMetadata(log, storage);
-  var view = { name: 'catalog', page: 1, category: '', genre: '', query: '' };
+  var view = { name: 'catalog', page: 1, category: '', genre: '', query: '', initialFeaturedFocus: true };
   var stack = [];
   var activePlayer = null;
   var catalogWindow = 72;
@@ -156,6 +156,8 @@
   }
 
   function enter(next) {
+    if (view.name === 'details') { view.playRequested = false; }
+    if (homeCatalogue(next)) { next.initialFeaturedFocus = true; }
     stack.push({ view: view, key: focusKey(), y: shell.scrollTop });
     if (stack.length > 8) { stack.shift(); }
     view = next;
@@ -165,6 +167,7 @@
 
   function back() {
     if (choicePopup) { closeChoices(true); return; }
+    if (view.name === 'details') { view.playRequested = false; }
     var leavingPlayback = !!activePlayer;
     if (leavingPlayback) { stopPlayer(); }
     var previous = stack.pop();
@@ -173,6 +176,7 @@
       return;
     }
     view = previous.view;
+    if (leavingPlayback && view.name === 'details' && previous.key === 'watch') { view.promotePlaybackFocus = true; }
     render(previous.key);
     shell.scrollTop = previous.y;
     if (shell.contains(document.activeElement)) { reveal(document.activeElement); }
@@ -255,9 +259,22 @@
     if (view.name === 'sites') { showSites(); }
     if (view.name === 'player') { showPlayer(); }
     if (view.name === 'exit') { showExit(); }
-    if (!choicePopup) { ensureFocus(key || (view.name === 'catalog' ? 'cat-all' : view.name === 'player' ? 'toggle' :
-      view.name === 'collections' ? 'collection-' + (view.kind === 'playlist' ? 'back' : view.kind) :
-      view.name === 'details' ? 'watch' : '')); }
+    if (!choicePopup) {
+      if (homeCatalogue(view) && view.initialFeaturedFocus && !view.filtersOpen) {
+        var firstFeatured = screen.querySelector('.featured-card[data-featured-slot="0"]');
+        if (firstFeatured) {
+          key = firstFeatured.getAttribute('data-key');
+          view.initialFeaturedFocus = false;
+        }
+      }
+      if (view.name === 'details' && view.promotePlaybackFocus) {
+        if (key === 'watch' || !key) { key = view.primaryPlaybackKey || 'watch'; }
+        view.promotePlaybackFocus = false;
+      }
+      ensureFocus(key || (view.name === 'catalog' ? 'cat-all' : view.name === 'player' ? 'toggle' :
+        view.name === 'collections' ? 'collection-' + (view.kind === 'playlist' ? 'back' : view.kind) :
+        view.name === 'details' ? (view.primaryPlaybackKey || 'watch') : ''));
+    }
   }
 
   function catalogLoad(page, replace, start) {
@@ -329,6 +346,7 @@
     view.smartFeaturedToken = (view.smartFeaturedToken || 0) + 1;
     view.filterCursor = null;
     view.resetFocus = key;
+    if (key === 'cat-all' && homeCatalogue(view)) { view.initialFeaturedFocus = true; }
     catalogLoad(1, true, true);
   }
 
@@ -1080,16 +1098,23 @@
 
   function loadDetails() {
     var current = view;
+    if (current.waiting) { return; }
+    var retrying = !!current.error || !!current.tracks;
     current.waiting = true; current.error = null; current.tracks = null;
-    render(focusKey());
-    var loadingFocus = focusKey();
+    var initialKey = focusKey();
+    // The first render already has the same pending action; avoid a redundant visual rebuild.
+    if (retrying) { render(initialKey === 'retry-media' ? 'watch' : initialKey); }
     api.videos(current.item.id, function (error, tracks) {
       current.waiting = false;
       current.error = error || (Array.isArray(tracks) ? null : { code: 'response' });
       current.tracks = current.error ? null : tracks;
       if (view === current) {
         var key = focusKey();
-        render(!current.error && key === loadingFocus && (key === 'detail-more' || key === 'retry-media' || !key) ? 'watch' : key);
+        if (key !== 'watch') { current.playRequested = false; }
+        if (key === 'watch' || !key) { current.promotePlaybackFocus = true; }
+        render(key);
+      } else {
+        current.playRequested = false;
       }
     }, current.item);
   }
@@ -1251,6 +1276,26 @@
     });
   }
 
+  function detailPlaybackButton(row, key, label, secondary, restart, time, action) {
+    var control = button(row, key, '', action,
+      'button' + (secondary ? ' secondary' : ' primary'));
+    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('class', 'playback-icon');
+    svg.setAttribute('aria-hidden', 'true');
+    var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', restart ? 'M12 5a7 7 0 1 1-6.8 8.7H3a9 9 0 1 0 2.6-8.1L3 3v7h7L7.1 7.1A7 7 0 0 1 12 5z' : 'M5 2.5v19L21 12z');
+    path.setAttribute('fill', 'currentColor');
+    svg.appendChild(path);
+    control.appendChild(svg);
+    var caption = el('span', 'playback-label', label, control);
+    if (time) {
+      el('small', 'playback-time', time, caption);
+      control.setAttribute('aria-label', label + ' с ' + time);
+    }
+    return control;
+  }
+
   function showDetails() {
     var current = view;
     var item = current.item;
@@ -1305,8 +1350,30 @@
     if (!current.tracks && !current.waiting && !current.error) {
       window.setTimeout(function () { if (view === current && !current.tracks && !current.waiting && !current.error) { loadDetails(); } }, 0);
     }
+    // Keep the primary action visible and focusable from the first render.
+    var row = el('div', 'row detail-playback', null, container);
+    container.insertBefore(row, current.ratingRegion);
+    current.primaryPlaybackKey = 'watch';
     var mediaFeedback = el('div', 'detail-feedback', null, container);
-    if (current.waiting) { notice(mediaFeedback, 'Получаем доступные озвучки и качество…'); }
+    if (!current.tracks) {
+      var pending = !current.error;
+      var waitNotice;
+      var watch = detailPlaybackButton(row, 'watch', 'Смотреть', false, false, '', function () {
+        if (!pending || current.playRequested) { return; }
+        current.playRequested = true;
+        if (waitNotice) { waitNotice.textContent = 'Подготавливаем воспроизведение…'; }
+        if (!current.waiting) { loadDetails(); }
+      });
+      watch.disabled = !pending;
+      if (pending) {
+        watch.setAttribute('aria-busy', 'true');
+        waitNotice = notice(mediaFeedback, current.playRequested ? 'Подготавливаем воспроизведение…' : 'Получаем доступные озвучки и качество…');
+        waitNotice.setAttribute('role', 'status');
+      } else {
+        current.playRequested = false;
+        current.primaryPlaybackKey = 'retry-media';
+      }
+    }
     if (current.error) {
       notice(mediaFeedback, message(current.error), true);
       button(mediaFeedback, 'retry-media', 'Повторить', loadDetails, 'button primary');
@@ -1314,6 +1381,9 @@
     }
     if (!current.tracks) { return; }
     if (!current.tracks.length) {
+      current.playRequested = false;
+      current.primaryPlaybackKey = api.account() !== 'active' ? 'sign-in-details' : 'detail-more';
+      detailPlaybackButton(row, 'watch', 'Смотреть', false, false, '', function () {}).disabled = true;
       notice(mediaFeedback, 'Filmix не выдал доступных HTTPS-источников для этого видео.');
       if (api.account() !== 'active') { button(mediaFeedback, 'sign-in-details', 'Войти в Filmix', function () { tab('account'); }); }
       return;
@@ -1337,6 +1407,7 @@
     }
     var source = track.sources.filter(function (item) { return qualityKey(item) === choice.quality; })[0];
     var record = findHistory(item, track);
+    var voiceResumeIntent = !!current.voiceResumeKey;
     if (current.voiceResumeKey) {
       var wanted = current.voiceResumeKey;
       current.voiceResumeKey = null;
@@ -1365,31 +1436,23 @@
       });
     }
 
-    var row = el('div', 'row detail-playback', null, container);
-    container.insertBefore(row, current.ratingRegion);
     var canResume = record && !record.done && record.position >= 5;
+    current.primaryPlaybackKey = !source ? 'detail-quality' : canResume ? 'resume' : 'watch';
     function playbackButton(key, label, position, secondary, restart, time) {
-      var control = button(row, key, '', function () { if (source) { play(item, track, source, position); } },
-        'button' + (secondary ? ' secondary' : ' primary'));
-      var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      svg.setAttribute('viewBox', '0 0 24 24');
-      svg.setAttribute('class', 'playback-icon');
-      svg.setAttribute('aria-hidden', 'true');
-      var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      path.setAttribute('d', restart ? 'M12 5a7 7 0 1 1-6.8 8.7H3a9 9 0 1 0 2.6-8.1L3 3v7h7L7.1 7.1A7 7 0 0 1 12 5z' : 'M5 2.5v19L21 12z');
-      path.setAttribute('fill', 'currentColor');
-      svg.appendChild(path);
-      control.appendChild(svg);
-      var caption = el('span', 'playback-label', label, control);
-      if (time) {
-        el('small', 'playback-time', time, caption);
-        control.setAttribute('aria-label', label + ' с ' + time);
-      }
+      var control = detailPlaybackButton(row, key, label, secondary, restart, time, function () {
+        if (source) { play(item, track, source, position); }
+      });
       control.disabled = !source;
     }
     if (canResume) { playbackButton('resume', 'Продолжить', record.position, false, false, clock(record.position)); }
     playbackButton('watch', canResume ? 'С начала' : record && record.done ? 'Смотреть снова' : 'Смотреть',
       0, !!canResume, !!canResume);
+    if (current.playRequested) {
+      current.playRequested = false;
+      if (source && !voiceResumeIntent) {
+        window.setTimeout(function () { if (view === current) { play(item, track, source, canResume ? record.position : 0); } }, 0);
+      }
+    }
     if (!source) { notice(mediaFeedback, 'Доступно только качество выше предпочтительного. Выберите качество вручную.'); }
     if (episodes[0] > 0) {
       picker('Сезон', 'season', seasons, function (value) { return value ? String(value) : 'Спецвыпуски'; });
@@ -2455,8 +2518,17 @@
   document.addEventListener('webOSLaunch', handleVoiceLaunch);
   document.addEventListener('webOSRelaunch', handleVoiceLaunch);
 
+  document.addEventListener('mousedown', function () {
+    if (homeCatalogue(view)) { view.initialFeaturedFocus = false; }
+  }, true);
+  document.addEventListener('touchstart', function () {
+    if (homeCatalogue(view)) { view.initialFeaturedFocus = false; }
+  }, true);
   document.addEventListener('keydown', function (event) {
     var key = event.keyCode || event.which;
+    if (homeCatalogue(view) && (key === 13 || key === 32 || key >= 37 && key <= 40 || key === 461 || key === 27 || key === 8)) {
+      view.initialFeaturedFocus = false;
+    }
     var node = document.activeElement;
     var timeline = activePlayer && node === activePlayer.timeline;
     var input = node && node.tagName === 'INPUT' && !timeline;
@@ -2536,7 +2608,6 @@
   render();
   boot.ready();
   syncHeader();
-  ensureFocus('cat-all');
   window.setTimeout(function () {
     if (api.initializeSite && api.account() === 'guest') {
       api.initializeSite(function (error) {
