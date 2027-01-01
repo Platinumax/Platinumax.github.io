@@ -1,8 +1,33 @@
 # Native seek stall investigation — 2027-01-01
 
-Status: **root playback failure is not resolved**. The changes in this branch improve
-failure handling, not the underlying Filmix/webOS transport. Do not merge as a
-complete fix for seeking without a successful physical-TV regression.
+Status: **root failure reproduced, identified and fixed in VFM 1.0.5.**
+The initial investigation below is retained for context.
+
+## Confirmed root cause and resolution
+
+Filmix now provides two distinct formats: the first player-data reply has
+download links (path /dls/) and per-voice player hashes. The website requests a
+streaming link by POSTing the selected server-issued hash to
+/api/movies/player-link. Its subsequent playback uses /s/ URLs. On the old
+download path, HEAD identified the requested 5.56 GB Ultra+ file, but Range
+GET identified an unrelated 1.63 GB resource. Seeking above that latter length
+returned HTTP 416. The app now follows the website's authorized streaming
+handshake, checks its existing subscription entitlement, and loads same-site
+episode manifests. It does not fall back to download links on handshake denial.
+
+Physical LG webOS 3 regression: restored PRO+, launched the original affected
+movie in Ultra+, sought backward, and jumped from near 5900s to 3400s; playback
+continued and clock advanced with readyState 4 and no media error. Switched to
+720p and changed voice to dub; native playback continued with the actual
+source durations and dimensions. Paused rewind completed without error.
+
+All 8 combinations from the same film (3 voices, 480p through 4K) were verified
+from the TV: HEAD 200; first and final byte Range GET 206; per-source total
+length, ETag and Last-Modified match in all three responses. No media content
+was retained. A multi-season series returned 158 episode/voice tracks across
+six voices using /s/ URLs. Existing history was restored after testing.
+Tests: 92 unit and 28 browser passed; one optional live browser test skipped.
+No credentials, hashes or signed URLs are included in these records.
 
 ## Reproduction
 - VFM 1.0.4, LG webOS 3.0 / Chromium 38.
@@ -29,13 +54,13 @@ complete fix for seeking without a successful physical-TV regression.
 - Retry a fresh source at most once during an unresolved playing seek.
 - Avoid persisting a failed/unconfirmed position as viewing history.
 
-## Verification
+## Initial guard verification (historical)
 90 unit tests + 28 browser tests passed (one external live test skipped).
 The new browser test emulates a stalled seek with misleading media events.
 The defensive change has NOT been installed on the TV and has NOT been merged
 into main. The original regression remains open.
 
-## Next test
+## Original next test (completed above)
 Compare a current authenticated web-player request and the VFM request at the
 same quality and source, including Range behavior and the native pipeline
 response, without exposing signed media URLs, account data or credentials.

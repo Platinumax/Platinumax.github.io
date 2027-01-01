@@ -194,3 +194,29 @@ test('New Filmix links diagnostics report only count and never video addresses o
   assert.match(out,/: 1/);
   assert.doesNotMatch(out,/private\.example|movie\.mp4|secret|opaque|hash|Voice/);
 });
+
+test('Current website player exchanges the exact voice hash; never falls back to download links on denial', async () => {
+  const jar = cookieJar(); updateCookies(jar, authCookies);
+  const store = { read: () => jar };
+  const route = '/film/triller/179344-example.html';
+  const account = accountPage.replace('is_user_pro_plus: 0','is_user_pro_plus: 1');
+  const enc = value => '#2' + ['MTluMWlLQnI4OXVic2tTNXpU','Mm93S0RVb0d6c3VMTkV5aE54','SURhQnQwOEM5V2Y3bFlyMGVI','bE5qSTlWNVUxZ01uc3h0NFFy','bzl3UHQwaWk0MkdXZVM3TDdB'].join(':<:') + ':<:' + Buffer.from(value).toString('base64');
+  let denied = false;
+  const api = createSession((cookies,path,fields,reply,referer) => {
+    assert(authenticated(cookies));
+    if(path === '/film/' || path === route) return reply(null,200,account);
+    assert.equal(referer,route);
+    if(path.startsWith('/api/movies/player-data')) return reply(null,200,JSON.stringify({type:'success',message:{
+      hash:{links:{Voice:{data:'signed-voice-hash'}}},links:[{name:'Voice',files:[{quality:'720',url:'https://media.example/dls/wrong.mp4'}]}]
+    }}));
+    assert.equal(path,'/api/movies/player-link');
+    assert.deepEqual(fields,{hash:'signed-voice-hash'});
+    reply(null,200,JSON.stringify(denied ? {type:'error'} : {type:'success',message:{link:enc('[1080p Ultra+]https://media.example/s/right.mp4')}}));
+  },store);
+  const invoke = () => new Promise(resolve=>api.videos({id:179344,page:'https://filmix.gg'+route},resolve));
+  assert.equal((await invoke()).tracks[0].sources[0].url,'https://media.example/s/right.mp4');
+  denied = true;
+  const deniedReply = await invoke();
+  assert.equal(deniedReply.ok,false);
+  assert.equal(deniedReply.tracks.length,0);
+});

@@ -132,6 +132,41 @@ function directTracks(message, cap) {
   return tracks.length ? { tracks: tracks } : { code: 'playlist' };
 }
 
+// The current web player exchanges each server-issued voice hash for a streaming link.
+function streamRefs(response) {
+  var message = response && response.type === 'success' && response.message;
+  if (!message || !message.hash || !Object.prototype.hasOwnProperty.call(message.hash, 'links')) { return null; }
+  var hash = message.hash;
+  if (message.lv === true || hash.lv === true || hash.lv === 'yes' ||
+      (message.translations && message.translations.lv)) { return { code: 'locked', refs: [] }; }
+  var links = hash.links;
+  var refs = [];
+  if (links && typeof links === 'object' && !Array.isArray(links)) {
+    Object.keys(links).slice(0, 32).forEach(function (name) {
+      var entry = links[name];
+      var voice = name.replace(/<[^>]*>/g, ' ').trim().slice(0, 80);
+      if (voice && entry && typeof entry.data === 'string' && entry.data.length > 0 &&
+          entry.data.length <= 8192 && !/[\x00-\x20\x7f]/.test(entry.data)) {
+        refs.push({ voice: voice, hash: entry.data });
+      }
+    });
+  }
+  return { refs: refs, code: refs.length ? '' : 'playlist' };
+}
+
+function streamLink(response, voice, cap, site) {
+  var value = response && response.type === 'success' && response.message && unwrap(response.message.link);
+  if (!value) { return {}; }
+  if (value.indexOf('//') === 0) { value = 'https:' + value; }
+  var route = /^https:\/\/([a-z0-9.-]+)(\/(?!\/)[^?#\s\\]+\.txt(?:\?[^#\s\\]*)?)$/i.exec(value);
+  // Do not send a user's session to any other host.
+  if (route && route[1].toLowerCase() === site) {
+    return { manifest: { route: route[2], voice: voice } };
+  }
+  var options = mediaOptions(value, cap);
+  return options.length ? { track: { season: 0, episode: 0, voice: voice, sources: options } } : {};
+}
+
 function movieTracks(player, cap) {
   if (!player || player.type !== 'success' || !player.message) { return { code: 'response' }; }
   var translations = player.message.translations;
@@ -190,5 +225,6 @@ function episodeTracks(manifest, voice, cap) {
 
 module.exports = {
   routeFor: routeFor, maxQuality: maxQuality, movieTracks: movieTracks,
-  seriesManifests: seriesManifests, episodeTracks: episodeTracks
+  seriesManifests: seriesManifests, episodeTracks: episodeTracks,
+  streamRefs: streamRefs, streamLink: streamLink
 };

@@ -161,11 +161,50 @@ function create(send, store, site) {
           var data;
           try { data = JSON.parse(playerBody); }
           catch (ignore) { done('response', playerStatus, null, 'player'); return; }
+          var streams = player.streamRefs(data);
+          if (streams) {
+            if (streams.code) { done(streams.code, playerStatus, null, 'player'); }
+            else { loadStreams(streams.refs, path, cap); }
+            return;
+          }
           var result = player.movieTracks(data, cap);
           var manifests = result.code === 'playlist' ? player.seriesManifests(data, site) : [];
           if (manifests.length) { loadEpisodes(manifests, path, cap); }
           else { done(result.code, playerStatus, result.tracks, 'player'); }
         }, path);
+      }
+      function loadStreams(refs, path, cap) {
+        var next = 0, pending = 0, results = [];
+        function finish() {
+          var tracks = [];
+          results.forEach(function (group) { if (group) { tracks = tracks.concat(group).slice(0, 3000); } });
+          if (!transport.authenticated(jar)) { remove(); done('signin', 200); return; }
+          done(tracks.length ? '' : 'playlist', 200, tracks, 'player');
+        }
+        function start() {
+          if (next === refs.length) { if (!pending) { finish(); } return; }
+          var index = next++, ref = refs[index];
+          pending += 1;
+          function complete(tracks) {
+            results[index] = tracks || [];
+            pending -= 1;
+            start();
+          }
+          send(jar, '/api/movies/player-link', { hash: ref.hash }, function (error, status, body) {
+            if (error || status !== 200) { complete(); return; }
+            var response;
+            try { response = JSON.parse(body); } catch (ignore) { complete(); return; }
+            var link = player.streamLink(response, ref.voice, cap, site);
+            if (link.track) { complete([link.track]); }
+            else if (link.manifest) {
+              send(jar, link.manifest.route, null, function (failure, manifestStatus, manifestBody) {
+                complete(!failure && manifestStatus === 200 ? player.episodeTracks(manifestBody, ref.voice, cap) : []);
+              }, path);
+            } else { complete(); }
+          }, path);
+        }
+        start();
+        if (next < refs.length) { start(); }
       }
       function loadEpisodes(manifests, path, cap) {
         var next = 0;

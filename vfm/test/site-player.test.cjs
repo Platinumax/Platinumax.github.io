@@ -100,3 +100,16 @@ test('Both malformed and empty new Filmix responses are rejected safely', () => 
   assert.deepEqual(player.movieTracks({type:'success',message:{links:[],translations:{lv:true}}},2160), {code:'locked'});
   assert.deepEqual(player.movieTracks({type:'error',message:{links:[]}},2160), {code:'response'});
 });
+
+test('Server-issued voice hashes resolve only authorized streaming links and same-site playlists', () => {
+  const result = {type:'success',message:{hash:{links:{Voice:{data:'server-token'},Invalid:{data:'line break'}}},links:[]}};
+  assert.deepEqual(player.streamRefs(result), {code:'',refs:[{voice:'Voice',hash:'server-token'}]});
+  result.message.hash.lv = true;
+  assert.equal(player.streamRefs(result).code,'locked');
+  const reply = link => ({type:'success',message:{link:encoded(link)}});
+  const stream = player.streamLink(reply('[720p]https://media.example/s/720.mp4,[1080p Ultra+]https://media.example/s/ultra.mp4'),'Voice',2160,'filmix.gg');
+  assert.deepEqual(stream.track.sources.map(s=>s.variant||s.quality),['1080-ultra',720]);
+  assert.equal(player.streamLink(reply('[1080p Ultra+]https://media.example/s/ultra.mp4'),'Voice',720,'filmix.gg').track,undefined);
+  assert.deepEqual(player.streamLink(reply('https://filmix.gg/pl/opaque.txt'),'Voice',2160,'filmix.gg').manifest,{route:'/pl/opaque.txt',voice:'Voice'});
+  assert.deepEqual(player.streamLink(reply('https://foreign.example/pl/opaque.txt'),'Voice',2160,'filmix.gg'),{});
+});
