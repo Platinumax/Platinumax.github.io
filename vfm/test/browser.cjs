@@ -1131,7 +1131,7 @@ test('Balance replaces only the homepage carousel and caches bounded Filmix requ
       article(701,'Клэйфейс',10.44,1201,1344,143),article(702,'Рокки',4.47,359,249,38),
       article(703,'Клифф Бут',2.12,226,253,27),article(704,'Голодные игры',36.55,222,239,17),
       article(705,'Дюна',9.86,66,102,36),article(706,'Джуманджи',1.42,110,37,27),
-      article(707,'Мстители',1,-353,23,376),article(708,'Ранее отобранный',46,2677,2112,249)
+      article(707,'Мстители',1,-353,23,376),article(708,'Ранее отобранный',46,2677,2112,249),article(188234,'Hershey',10,102,107,5)
     ];
     window.PalmServiceBridge.prototype.call = function (path, raw) {
       const method = path.split('/').pop(), data=JSON.parse(raw);
@@ -1155,7 +1155,12 @@ test('Balance replaces only the homepage carousel and caches bounded Filmix requ
   assert.equal(await page.locator('.featured-card').count(),7);
   assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('data-key')),await page.locator('.featured-card').first().getAttribute('data-key'));
   const all = await page.locator('.featured-name').allTextContents();
+  // Only seven cards are rendered at once, so advance to verify the eighth.
+  await page.locator('[data-key="selection-next"]').click();
+  all.push(...await page.locator('.featured-name').allTextContents());
+  await page.locator('[data-key="selection-prev"]').click();
   for (const title of ['Клэйфейс','Рокки','Клифф Бут','Голодные игры','Дюна','Джуманджи','Ранее отобранный']) assert(all.includes(title));
+  assert(all.includes('Hershey'));
   assert(!all.includes('Мстители'));
   const reads = await page.evaluate(()=>window.poolReads);
   assert.equal(reads.length, 24);
@@ -1167,7 +1172,7 @@ test('Balance replaces only the homepage carousel and caches bounded Filmix requ
   await page.getByText('79', {exact:false}).first().waitFor();
   await key(page,461);
   assert.equal(await page.locator('[data-key="selection-701"]').count(),0);
-  assert.equal(await page.locator('.featured-card').count(),6);
+  assert.equal(await page.locator('.featured-card').count(),7);
   assert.match(await page.evaluate(()=>document.activeElement.getAttribute('data-key')), /^selection-\d+$/);
   await page.locator('[data-key="cat-s0"]').click();
   await page.locator('[data-key="item-800"]').waitFor();
@@ -1179,7 +1184,14 @@ test('Balance replaces only the homepage carousel and caches bounded Filmix requ
   await page.locator('[data-key="nav-history"]').click();
   await page.evaluate(()=>{ window.poolOffset=31*60000; });
   await key(page,461);
-  await page.getByText('Новый фильм',{exact:true}).waitFor();
+  await page.waitForFunction(() => {
+    const cached = JSON.parse(localStorage.getItem('vfm.smart-featured-v4@filmix.gg') || '{}');
+    return cached.items && cached.items.some(x => Number(x.id) === 709);
+  });
+  for (let i=0; i<8 && !(await page.locator('[data-key="selection-709"]').count()); i++) {
+    await page.locator('[data-key="selection-next"]').click();
+  }
+  await page.locator('[data-key="selection-709"]').waitFor();
   assert.equal(await page.locator('[data-key="selection-701"]').count(),0);
   assert((await page.evaluate(()=>window.poolReads)).length > reads.length);
 });

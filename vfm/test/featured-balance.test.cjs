@@ -69,3 +69,13 @@ test('expanded reserve retains strong older films and rejects low-volume filler'
   const lowPositive=card(204, 105, 105, 120, 60);
   assert.deepEqual(Array.from(rank([older, weak, lowLikes,lowPositive], null, now).items, x=>x.id),[201]);
 });
+
+test('fresh high-approval films qualify with 100 votes and strictly over 90 percent', () => {
+  const hershey = card(188234, 10, 102, 107, 5);
+  const boundary = card(188235, 14, 50, 91, 9);
+  const fewerVotes = card(188236, 10, 273, 94, 5);
+  const ninety = card(188237, 10, 273, 90, 10);
+  const old = card(188238, 14.01, 273, 107, 5);
+  const weakScore = card(188239, 10, 49, 107, 5);
+  assert.deepEqual(Array.from(rank([hershey,boundary,fewerVotes,ninety,old,weakScore],null,now).items, x=>x.id).sort((a,b)=>a-b),[188234,188235]);
+});

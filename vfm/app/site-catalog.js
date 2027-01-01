@@ -165,7 +165,9 @@
         return age <= a && v.signed >= r && total >= n && v.likes >= l && ratio >= p;
       }
       var primary = passes(90, 200, 400, 400, .60) || passes(3, 50, 60, 30, .55) ||
-          passes(14, 50, 125, 100, .70) || passes(60, 200, 200, 200, .85);
+          passes(14, 50, 125, 100, .70) || passes(60, 200, 200, 200, .85) ||
+          // A fresh, strongly liked film can qualify before the usual vote minimum.
+          (age <= 14 && v.signed >= 50 && total >= 100 && v.likes * 10 > total * 9);
       // Keep the original fresh Balance recommendations first. Fill remaining space
       // with stronger films over a wider time range instead of lowering vote quality.
       var tier = primary ? 0 : passes(240, 100, 150, 100, .70) ? 1 : -1;

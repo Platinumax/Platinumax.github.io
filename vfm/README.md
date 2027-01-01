@@ -2,11 +2,15 @@
 
 Самостоятельный клиент Filmix для LG webOS 3.x и обычного пульта. Целевая модель — LG 32LH590U-ZE (2016), прошивка 05.70.50, SDK 3.4.0, Chromium 38. Приложение устанавливается через Developer Mode, без root и без локального сервера.
 
-## Установка и обновление VFM 1.0.5
+## Установка и обновление VFM 1.0.6
 
 1. В Homebrew Channel откройте настройки и выберите добавление репозитория.
 2. Введите `https://platinumax.github.io/vfm/apps.json`, обновите каталог и установите **VFM**. Если VFM уже установлен, выберите **Обновить** в карточке приложения. Также доступен [резервный каталог GitHub Raw](https://raw.githubusercontent.com/Platinumax/Platinumax.github.io/main/vfm/apps.json).
-3. Если Homebrew Channel не получает каталог с телевизора, скачайте IPK на компьютер и установите его в webOS Dev Manager через **Install → From file** либо официальным `ares-install -d <имя-телевизора> <путь-к-ipk>` для уже подключённого телевизора. [IPK 1.0.5](https://platinumax.github.io/vfm/releases/io.github.platinumax.vfm_1.0.4_all.ipk)
+3. Если Homebrew Channel не получает каталог с телевизора, скачайте IPK на компьютер и установите его в webOS Dev Manager через **Install → From file** либо официальным `ares-install -d <имя-телевизора> <путь-к-ipk>` для уже подключённого телевизора. [IPK 1.0.6](https://platinumax.github.io/vfm/releases/io.github.platinumax.vfm_1.0.4_all.ipk)
+
+## VFM 1.0.6 (01.01.2027)
+
+В карусель дополнительно попадают свежие (до 14 дней) фильмы с рейтингом от 50, минимум 100 голосов и более 90% положительных. Остальные условия отбора не изменены. Подробнее в [STATUS.md](STATUS.md).
 
 ## VFM 1.0.5 (01.01.2027)
 
