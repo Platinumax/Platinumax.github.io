@@ -1981,7 +1981,7 @@
     var streams = el('div', 'player-options-right', null, row);
     var player = { video: video, view: current, stage: stage, lastSaved: -1, ready: false, resume: current.start,
       ended: false, pending: null, timeline: timeline, wantsPlay: !current.paused, retrying: false, problem: false, waitTimer: null,
-      lastPosition: current.start || 0 };
+      lastPosition: current.start || 0, seekTarget: null, seekProbe: null };
     var timelineHold = null;
     var autoplayTimer = null;
     activePlayer = player;
@@ -2124,6 +2124,7 @@
 
     function position() {
       if (player.resume) { return player.resume; }
+      if (player.seekTarget !== null) { return player.seekTarget; }
       if (!player.wantsPlay && typeof player.pausedTarget === 'number') { return player.pausedTarget; }
       return video.currentTime || player.lastPosition;
     }
@@ -2158,7 +2159,7 @@
     function replaceVideo(track, source, start, key, tracks, refreshOnError) {
       stopPlayer();
       view = { name: 'player', item: current.item, tracks: tracks || current.tracks, track: track, source: source,
-        start: start, paused: !player.wantsPlay, refreshOnError: refreshOnError };
+        start: start, paused: !player.wantsPlay, refreshOnError: refreshOnError, autoSeekRecovery: current.autoSeekRecovery };
       var prior = stack.length && stack[stack.length - 1].view;
       if (prior && prior.name === 'details') {
         if (tracks) { prior.tracks = tracks; }
@@ -2238,8 +2239,11 @@
         player.pausedTarget = seconds;
         if (legacyPauseFrame && Math.abs(video.currentTime - seconds) > 0.02) { player.framePending = seconds; }
       }
+      // A legacy decoder can report the requested time before it actually seeks.
+      player.seekTarget = seconds;
+      player.seekProbe = null;
       video.currentTime = seconds;
-      player.lastPosition = seconds;
+      waitForVideo('перемотка');
     }
 
     function stopFrameRefresh() {
@@ -2325,16 +2329,28 @@
       showControls();
     }
 
+    function recoverSeekSource() {
+      if (player.seekTarget === null || !player.wantsPlay || current.item.example || current.autoSeekRecovery) { return false; }
+      current.autoSeekRecovery = true;
+      clearWait();
+      log('Плеер', 'Восстановление перемотки · новый источник');
+      retrySource();
+      return true;
+    }
+
     function waitForVideo(phase) {
       if (player.waitTimer !== null || player.retrying || player.problem) { return; }
       player.waitTimer = window.setTimeout(function () {
         if (valid() && !recoverNextSource()) {
+          if (recoverSeekSource()) { return; }
           mediaProblem('Видео долго не отвечает. Нажмите ▶ для повтора или выберите другое качество.', 'Тайм-аут · ' + phase);
         }
       }, 20000);
     }
 
     function buffered() {
+      // canplay/playing may arrive while the native seek is still stalled.
+      if (player.seekTarget !== null || video.seeking) { return; }
       clearWait();
       if (!player.retrying && !video.error) {
         player.problem = false;
@@ -2385,6 +2401,11 @@
     video.addEventListener('seeking', function () { if (valid()) { waitForVideo('перемотка'); } });
     video.addEventListener('seeked', function () {
       if (!valid()) { return; }
+      if (!player.wantsPlay && player.seekTarget !== null && Math.abs(video.currentTime - player.seekTarget) <= 1) {
+        player.seekTarget = null;
+        player.seekProbe = null;
+        player.lastPosition = video.currentTime;
+      }
       if (!player.wantsPlay || video.readyState >= 3) { buffered(); }
       refreshPausedFrame();
       updateTime();
@@ -2395,7 +2416,15 @@
     });
     video.addEventListener('timeupdate', function () {
       if (!valid()) { return; }
-      if (player.ready && !player.resume && !video.error) { player.lastPosition = video.currentTime; }
+      if (player.seekTarget !== null && !video.seeking && !video.error && player.wantsPlay && video.readyState >= 3) {
+        if (player.seekProbe !== null && video.currentTime > player.seekProbe + 0.05) {
+          player.seekTarget = null;
+          player.seekProbe = null;
+          current.autoSeekRecovery = false;
+          buffered();
+        } else { player.seekProbe = video.currentTime; }
+      }
+      if (player.ready && !player.resume && !video.error && !video.seeking && player.seekTarget === null && !player.problem) { player.lastPosition = video.currentTime; }
       updateTime();
       if (video.currentTime >= 5 && Math.abs(video.currentTime - player.lastSaved) >= 5) { savePosition(player, false); }
     });
@@ -2405,6 +2434,10 @@
       stopFrameRefresh();
       player.cancelSeek();
       player.ended = true;
+      if (!video.seeking && isFinite(video.duration) && video.currentTime >= video.duration - 1) {
+        player.seekTarget = null;
+        player.seekProbe = null;
+      }
       savePosition(player, true);
       event.textContent = 'Просмотр завершён.';
       updateToggle();
@@ -2417,6 +2450,7 @@
       stopFrameRefresh();
       var code = video.error ? video.error.code : 0;
       if ((code === 2 || code === 4) && recoverNextSource()) { return; }
+      if (code === 2 && recoverSeekSource()) { return; }
       var reason = { 1: 'Загрузка прервана.', 2: 'Сетевой сбой при загрузке видео.', 3: 'Телевизор не смог декодировать видео.',
         4: 'Источник недоступен или его формат не поддерживается.' }[code] || 'Видео не открылось.';
       if (!player.retrying) { mediaProblem(reason + ' Нажмите ▶ для повтора или выберите другое качество.', 'Ошибка медиа ' + code); }
@@ -2429,7 +2463,7 @@
 
   function savePosition(player, ended) {
     var video = player.video;
-    if (!player.ready || player.resume || !isFinite(video.currentTime) || (video.currentTime < 5 && !ended)) { return; }
+    if (!player.ready || player.resume || player.seekTarget !== null || video.seeking || player.problem || video.error || !isFinite(video.currentTime) || (video.currentTime < 5 && !ended)) { return; }
     var current = player.view;
     var entry = { key: core.idFor(current.item, current.track), item: current.item, season: current.track.season,
       episode: current.track.episode, voice: current.track.voice, quality: qualityKey(current.source),

@@ -191,7 +191,12 @@ test('mock catalog, ordinary remote navigation, sign-in errors, live media eleme
   assert.equal(await page.locator('.seek-position').textContent(), '');
   await key(page, 39);
   await key(page, 39, 'keyup');
-  await page.waitForFunction(() => document.querySelector('video')?.currentTime >= 9);
+  await page.waitForFunction(() => {
+    const v = document.querySelector('video');
+    return v && !v.seeking && v.currentTime >= 9;
+  });
+  const landed = await page.locator('video').evaluate(v=>v.currentTime);
+  await page.waitForFunction(t => document.querySelector('video').currentTime > t + 0.6, landed);
   await key(page, 19);
   await page.waitForFunction(() => document.querySelector('video')?.paused);
   await key(page, 461);
@@ -1560,4 +1565,48 @@ test('a late home carousel does not steal focus after the user navigates', {time
   await page.evaluate(()=>window.releaseFeatured=true);
   await page.locator('.featured-card').first().waitFor();
   assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('data-key')),before);
+});
+
+
+test('a stalled native seek cannot overwrite saved playback or hide its timeout', { timeout: 25000 }, async t => {
+  const page = await browserPage(t);
+  await page.clock.install();
+  await page.route('https://**/*', route => route.abort());
+  const byKey = name => page.locator('[data-key="' + name + '"]');
+  await page.goto(index);
+  await byKey('nav-diagnostics').click();
+  await byKey('test-player').click();
+  await byKey('item-100000001').click();
+  await byKey('watch').click();
+  await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0);
+  await key(page, 19);
+  await byKey('timeline').evaluate(node => {
+    node.value = '6';
+    node.dispatchEvent(new Event('change', {bubbles:true}));
+  });
+  await page.waitForFunction(() => {
+    const video = document.querySelector('video');
+    const history = JSON.parse(localStorage.getItem('vfm.history') || '[]');
+    return video.paused && !video.seeking && video.currentTime === 6 && history.some(e => e.position === 6);
+  });
+  await byKey('seek-step').selectOption('1');
+  await page.evaluate(() => {
+    const v = document.querySelector('video');
+    let position = v.currentTime;
+    Object.defineProperty(v, 'currentTime', {configurable:true, get:()=>position, set:value=>{ position=value; v.dispatchEvent(new Event('seeking')); }});
+    Object.defineProperty(v, 'seeking', {configurable:true, get:()=>true});
+  });
+  await byKey('forward').click();
+  await page.evaluate(() => {
+    const v = document.querySelector('video');
+    v.dispatchEvent(new Event('canplay'));
+    v.dispatchEvent(new Event('playing'));
+    v.dispatchEvent(new Event('timeupdate'));
+  });
+  await page.clock.runFor(20100);
+  assert.match(await page.locator('.overlay [role="status"]').innerText(), /\u0412\u0438\u0434\u0435\u043e \u0434\u043e\u043b\u0433\u043e \u043d\u0435 \u043e\u0442\u0432\u0435\u0447\u0430\u0435\u0442/);
+  await key(page, 461);
+  await page.waitForFunction(() => !document.querySelector('video'));
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('vfm.history')).find(e => e.item.id === 100000001));
+  assert.equal(saved.position, 6);
 });
