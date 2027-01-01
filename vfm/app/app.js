@@ -34,6 +34,14 @@
   var seekStep = storage.get('seekStep', 10);
   var preferredQualityCap = core.qualityCap(storage.get('preferredQuality', 1080));
   var theme = storage.get('theme', 'dark') === 'light' ? 'light' : 'dark';
+  var hideWatched = storage.get('hideWatched', false) === true;
+  var completedMovies = core.list(storage.get('completedMovies', []));
+  var reviewedMovies = core.list(storage.get('reviewedMovies', []));
+  // Retain completed films from existing local history even after that history rolls over.
+  history().forEach(function (entry) {
+    if (core.completedMovie(entry)) { rememberReviewedMovie('completedMovies', completedMovies, entry.item, true); }
+  });
+
   var timelineHoldSteps = [60, 120, 240, 420];
   var timelineHoldDelay = 350;
   var timelineHoldInterval = 250;
@@ -377,7 +385,8 @@
 
   function installSmartFeatured(current, result, key) {
     var old = current.featuredShelf;
-    var items = result.items.slice(0, featuredLimit);
+    var items = hideWatched ? core.unwatchedFeatured(result, history(), completedMovies, reviewedMovies, featuredLimit) :
+      result.items.slice(0, featuredLimit);
     var offset = 0, slot = 0;
     if (old && old.items.length && items.length) {
       var selected = /^selection-(\d+)$/.exec(key || '');
@@ -395,6 +404,31 @@
     current.smartFeatured = result;
     current.featuredShelf = items.length ? { items: items, offset: offset, nextPage: 1, smart: true, more: false } : null;
     return key;
+  }
+
+  function rememberReviewedMovie(key, ids, item, include) {
+    if (!item || item.series || item.example || !core.integer(item.id)) { return false; }
+    var id = String(item.id);
+    var index = ids.map(String).indexOf(id);
+    if ((include && index >= 0) || (!include && index < 0)) { return false; }
+    if (include) { ids.unshift(id); }
+    else { ids.splice(index, 1); }
+    if (ids.length > 3000) { ids.splice(3000); }
+    storage.set(key, ids);
+    return true;
+  }
+
+  function reapplyWatchedFilter() {
+    stack.forEach(function (entry) {
+      var current = entry.view;
+      if (homeCatalogue(current) && current.smartFeatured) {
+        entry.key = installSmartFeatured(current, current.smartFeatured, entry.key);
+      }
+    });
+    if (homeCatalogue(view) && view.smartFeatured) {
+      var key = installSmartFeatured(view, view.smartFeatured, focusKey());
+      if (!view.filtersOpen && !choicePopup) { render(key); }
+    }
   }
 
   function recordSmartVote(id, votes, site) {
@@ -455,8 +489,8 @@
         if (cached) { installSmartFeatured(current, cached, focusKey()); }
       }
       prepareSmartFeatured(current);
-      if (current.smartFeatured && current.smartFeatured.items.length) {
-        showFeatured(current, current.smartFeatured.items, true);
+      if (current.smartFeatured && current.featuredShelf && current.featuredShelf.items.length) {
+        showFeatured(current, current.featuredShelf.items, true);
       } else {
         title('Рекомендации VFM');
         el('p', 'featured-status', current.smartFeaturedLoading ? 'Обновляем топ фильмов…' :
@@ -1233,6 +1267,11 @@
     if (current.voteNotice) { notice(container, current.voteNotice, current.voteError); }
     function updateVote(result) {
       current.voteDirection = result.direction;
+      if (result.direction === 1 || result.direction === -1 || result.direction === 0) {
+        if (rememberReviewedMovie('reviewedMovies', reviewedMovies, item, result.direction !== 0) && hideWatched) {
+          reapplyWatchedFilter();
+        }
+      }
       item.votes = current.votes = result.votes;
       loadMetadata.remember(item.id, result.votes);
       recordSmartVote(item.id, result.votes, voteSite);
@@ -1676,6 +1715,13 @@
       core.qualityCaps.map(function (quality) { return [String(quality), qualityLabel(quality)]; }),
       String(preferredQualityCap));
     var themeField = selectField(preference, 'theme', 'Тема оформления', [['dark', 'Тёмная'], ['light', 'Светлая']], theme);
+    var watchedField = selectField(preference, 'hide-watched', 'Скрывать просмотренные фильмы',
+      [['off', 'Выключено'], ['on', 'Включено']], hideWatched ? 'on' : 'off');
+    watchedField.addEventListener('change', function () {
+      hideWatched = watchedField.value === 'on';
+      if (!storage.set('hideWatched', hideWatched)) { notice(preference, 'Не удалось сохранить настройку.'); }
+      reapplyWatchedFilter();
+    });
     themeField.addEventListener('change', function () {
       theme = themeField.value === 'light' ? 'light' : 'dark';
       themeField.value = theme;
@@ -2467,9 +2513,13 @@
     var current = player.view;
     var entry = { key: core.idFor(current.item, current.track), item: current.item, season: current.track.season,
       episode: current.track.episode, voice: current.track.voice, quality: qualityKey(current.source),
-      position: Math.floor(video.currentTime), done: ended || player.ended, updatedAt: Date.now() };
+      position: Math.floor(video.currentTime), duration: isFinite(video.duration) && video.duration > 0 ? video.duration : 0,
+      done: ended || player.ended, updatedAt: Date.now() };
     player.lastSaved = video.currentTime;
     storage.set('history', core.historyUpdate(history(), entry));
+    if (core.completedMovie(entry) && rememberReviewedMovie('completedMovies', completedMovies, current.item, true) && hideWatched) {
+      reapplyWatchedFilter();
+    }
   }
 
   function stopPlayer() {

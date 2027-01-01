@@ -128,6 +128,26 @@
     return rest.slice(0, 60);
   }
 
+  function completedMovie(entry) {
+    if (!entry || !entry.item || entry.item.series || entry.item.example || !integer(entry.item.id) ||
+        (entry.season && Number(entry.season)) || (entry.episode && Number(entry.episode))) { return false; }
+    return entry.done === true || (typeof entry.duration === 'number' && isFinite(entry.duration) &&
+      entry.duration > 0 && typeof entry.position === 'number' && entry.position >= entry.duration * .95);
+  }
+
+  // IDs only; never mutate the full ranked pool or history. Reviewed movies remain searchable.
+  function unwatchedFeatured(result, history, completed, reviewed, limit) {
+    var seen = Object.create(null);
+    list(completed).concat(list(reviewed)).forEach(function (id) {
+      if (integer(id)) { seen[String(id)] = true; }
+    });
+    list(history).forEach(function (entry) {
+      if (completedMovie(entry)) { seen[String(entry.item.id)] = true; }
+    });
+    var pool = Array.isArray(result.candidates) ? result.candidates : list(result.items);
+    return pool.filter(function (item) { return item && !seen[String(item.id)]; }).slice(0, limit || 100);
+  }
+
   function makeStorage(storage) {
     return {
       get: function (key, fallback) {
@@ -193,6 +213,7 @@
 
   return { origin: origin, categories: categories, releaseTypes: releaseTypes, releaseType: releaseType, card: card, genres: genres, list: list,
     safeUrl: safeUrl, tracks: tracks, mediaOptions: mediaOptions, idFor: idFor, historyUpdate: historyUpdate,
+    completedMovie: completedMovie, unwatchedFeatured: unwatchedFeatured,
     makeStorage: makeStorage, selectDirection: selectDirection, integer: integer,
     qualityCaps: qualityCaps, qualityCap: qualityCap, preferredQuality: preferredQuality };
 }));

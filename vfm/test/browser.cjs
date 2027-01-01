@@ -775,6 +775,7 @@ test('film and series cards reflect confirmed votes and preserve counts on refus
   await page.getByText(/Filmix не принял голос/).waitFor();
   assert.equal(await byKey('vote-dislike').getAttribute('aria-pressed'), 'true');
   assert.deepEqual(await page.evaluate(() => window.testVotes), [[901, 1, 'filmix.gg'], [902, 1, 'filmix.gg']]);
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('vfm.reviewedMovies'))), ['901']);
 });
 
 test('website 1080p and Ultra+ remain separately selectable in playback', { timeout: 21000 }, async t => {
@@ -1621,4 +1622,48 @@ test('a stalled native seek cannot overwrite saved playback or hide its timeout'
   await page.waitForFunction(() => !document.querySelector('video'));
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('vfm.history')).find(e => e.item.id === 100000001));
   assert.equal(saved.position, 6);
+});
+
+
+test('optional watched filter is reversible, persists, and affects only the home carousel', {timeout: 25000}, async t => {
+  const page=await browserPage(t);
+  await page.route('https://**/*',r=>r.abort());
+  await page.addInitScript(()=>{
+    if (!localStorage.getItem('vfm.history')) localStorage.setItem('vfm.history', JSON.stringify([
+      {key:'701/0/0',item:{id:701,title:'Finished'},done:true,position:100},
+      {key:'702/0/0',item:{id:702,title:'Almost finished'},position:95,duration:100},
+      {key:'703/0/0',item:{id:703,title:'Unfinished'},position:20,duration:100}
+    ]));
+    if (!localStorage.getItem('vfm.reviewedMovies')) localStorage.setItem('vfm.reviewedMovies','["704"]');
+    const article=(id)=>'<article class="shortstory" data-id="'+id+'"><h2 class="name"><a href="/film/drama/'+id+'-fixture.html">Movie '+id+'</a></h2><div class="item year">'+new Date().getUTCFullYear()+'</div><time class="date" datetime="'+new Date(Date.now()-86400000).toISOString()+'"></time><div class="quality">WEB-DLRip 1080</div><span class="like"><span class="count">400</span></span><span class="ratePos">450</span><span class="rateNeg">20</span></article>';
+    window.PalmServiceBridge=function(){};
+    window.PalmServiceBridge.prototype.call=function(path,raw){
+      const d=JSON.parse(raw),method=path.split('/').pop(),r={returnValue:true,ok:true,site:'filmix.gg',siteVersion:1,active:false,remembered:false};
+      if(method==='catalog'){r.cards=[701,702,703,704,705].map(article).join('');r.navigation='';r.next=false;if(d.featuredPool)r.featuredPool=true;}
+      setTimeout(()=>this.onservicecallback?.(JSON.stringify(r)),15);
+    };
+  });
+  const k=name=>page.locator('[data-key="'+name+'"]');
+  await page.goto(index);
+  await k('selection-701').waitFor();
+  assert.equal(await page.locator('.featured-card').count(),5);
+  await k('nav-account').click();
+  assert.equal(await k('hide-watched').inputValue(),'off');
+  await k('hide-watched').selectOption('on');
+  await key(page,461);
+  await k('selection-703').waitFor();
+  assert.deepEqual(await page.locator('.featured-card').evaluateAll(x=>x.map(e=>e.getAttribute('data-key')).sort()),['selection-703','selection-705']);
+  assert.equal(await k('item-701').count(),1);
+  await k('nav-history').click();
+  await k('history-0').waitFor();
+  assert.equal(await page.locator('.tile').count(),3);
+  await page.reload();
+  await k('selection-703').waitFor();
+  assert.equal(await page.locator('.featured-card').count(),2);
+  await k('nav-account').click();
+  assert.equal(await k('hide-watched').inputValue(),'on');
+  await k('hide-watched').selectOption('off');
+  await key(page,461);
+  await k('selection-701').waitFor();
+  assert.equal(await page.locator('.featured-card').count(),5);
 });

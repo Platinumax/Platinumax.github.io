@@ -274,3 +274,21 @@ test('detailed synopsis retains nested paragraphs and content beyond 2200 charac
   assert(result.length>2200);
   assert(!result.includes('Не описание.'));
 });
+
+test('watched filter retains unfinished films, hides votes and completed history, and backfills from reserve', () => {
+  const c = require('../app/core');
+  const films = Array.from({length:110},(_,i)=>({id:i+1,series:false}));
+  const history = [
+    {item:films[0],done:true}, {item:films[1],position:95,duration:100},
+    {item:films[2],position:94,duration:100}, {item:{id:4,series:true},done:true},
+    {item:films[4],position:999,duration:0}, {item:films[5],position:96,duration:100,season:1}
+  ];
+  const result={items:films.slice(0,100),candidates:films};
+  const filtered=c.unwatchedFeatured(result,history,['7'],[8],100);
+  assert.equal(filtered.length,100);
+  assert.deepEqual(filtered.slice(0,5).map(x=>x.id),[3,4,5,6,9]);
+  assert.equal(result.items.length,100);
+  assert.equal(filtered[99].id,104);
+  assert.equal(c.completedMovie({item:{id:1},position:95,duration:100}),true);
+  assert.equal(c.completedMovie({item:{id:1},position:94,duration:100}),false);
+});

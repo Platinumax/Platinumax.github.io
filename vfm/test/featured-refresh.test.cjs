@@ -84,7 +84,7 @@ test('failure uses filtered saved candidates and retries five minutes later', ()
 
 test('UI keeps focused recommendation during a refresh and picks a valid neighbour when it is rejected', () => {
   const app = readFileSync(require.resolve('../app/app.js'), 'utf8');
-  const ctx = {featuredLimit:100};
+  const ctx = {featuredLimit:100,hideWatched:false};
   vm.runInNewContext(app.slice(app.indexOf('  function installSmartFeatured('),app.indexOf('  function recordSmartVote(')),ctx);
   const old = {items:[card(1),card(2),card(3),card(4)],offset:1};
   const view = {featuredShelf:old};
